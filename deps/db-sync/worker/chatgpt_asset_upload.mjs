@@ -19,7 +19,7 @@ function requiredFileLength(response) {
   }
   const size = Number(value);
   if (!Number.isSafeInteger(size) || size > MAX_ASSET_SIZE) {
-    throw new Error("ChatGPT file is larger than 100MB");
+    throw new Error("ChatGPT file is larger than 100 MiB");
   }
   return size;
 }

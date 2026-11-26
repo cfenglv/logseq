@@ -7,6 +7,10 @@
             [logseq.db :as ldb]
             [logseq.db.frontend.property :as db-property]))
 
+(defn stress-uuid-presence
+  [db uuids]
+  (mapv #(boolean (d/entid db [:block/uuid %])) (take 3 uuids)))
+
 (defn- class-extends-summaries
   "Ancestor class identities for renderer card detection (Card + structured children)."
   [entity]
@@ -202,7 +206,9 @@
                                    (remove excluded-attrs)
                                    distinct
                                    (filter db-property/property?)
-                                   vec))]
+                                   vec))
+          alias-source (when include-derived?
+                         (first (:block/_alias entity)))]
       (cond-> result
         include-derived?
         (assoc :block.temp/property-keys own-property-keys)
@@ -213,7 +219,12 @@
 
         (and include-derived? list-type)
         (assoc :block.temp/order-list-index
-               (order-list-index entity list-type))))))
+               (order-list-index entity list-type))
+
+        alias-source
+        (assoc :block/alias-source-page-id (:db/id alias-source)
+               :block/alias-source-page-uuid (:block/uuid alias-source)
+               :block/alias-source-page-class? (boolean (ldb/class? alias-source)))))))
 
 (defn- ref-db-id
   [value]

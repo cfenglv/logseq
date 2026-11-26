@@ -67,6 +67,16 @@
      (fn []
        (let [element (gdom/getElement "main-content-container")]
          (when element
+           (dnd/subscribe!
+            element
+            :upload-files
+            {:drop (fn [event files]
+                     ;; Block drops belong to their React handler. This native listener
+                     ;; runs before React's delegated handler can stop propagation.
+                     (when-not (some-> (.-target event) (.closest "[data-block-drop-target]"))
+                       (when-let [id (state/get-edit-input-id)]
+                         (let [format (get (state/get-edit-block) :block/format :markdown)]
+                           (editor-assets/upload-asset! id files format editor-handler/*asset-uploading? true)))))})
            (common-handler/listen-to-scroll! element)
            (when margin-less-pages? ;; makes sure full screen pages displaying without scrollbar
              (set! (.. element -scrollTop) 0)))
@@ -84,15 +94,6 @@
      [:div#main-content-container.scrollbar-spacing.w-full.flex.justify-center.flex-row.outline-none.relative
 
       {:tabIndex "-1"
-       :on-drag-over (fn [^js event]
-                       (when (some #{"Files"} (js->clj (.. event -dataTransfer -types)))
-                         (.preventDefault event)))
-       :on-drop (fn [^js event]
-                  (when-let [files (some-> event .-dataTransfer .-files array-seq seq)]
-                    (util/stop event)
-                    (when-let [id (state/get-edit-input-id)]
-                      (let [format (get (state/get-edit-block) :block/format :markdown)]
-                        (editor-assets/upload-asset! id files format editor-handler/*asset-uploading? true)))))
        :data-is-margin-less-pages margin-less-pages?}
 
       [:div.cp__sidebar-main-content

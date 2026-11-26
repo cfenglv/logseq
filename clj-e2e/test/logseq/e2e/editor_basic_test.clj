@@ -1295,6 +1295,43 @@
     (is (nil? (ls-api-call! :editor.getBlock block-uuid)))
     (assert/assert-have-count (str "#ls-block-" block-uuid) 0)))
 
+(defn- wait-for-order-list!
+  [block-uuid present?]
+  (let [selector (str "#ls-block-" block-uuid " .as-order-list")]
+    (if present?
+      (w/wait-for selector)
+      (w/wait-for-not-visible selector))))
+
+(deftest backspace-deletes-empty-block-after-removing-ordered-list-test
+  (testing "after Backspace removes an ordered-list marker, the next Backspace deletes the empty block"
+    (let [journal (ls-api-call! :editor.createJournalPage
+                                (str (java.time.Instant/now)))]
+      (ls-api-call! :app.pushState "page" {:name (get journal "uuid")} nil)
+      (-> (w/-query "div[data-testid='page title'] .block-title-wrap")
+          assert/assert-that
+          (.hasText (get journal "title"))))
+    (b/open-last-block)
+    (when-not (string/blank? (or (util/get-edit-content) ""))
+      (b/new-block ""))
+    (util/press-seq "1. ")
+    (util/wait-edit-content "")
+    (let [first-uuid (.getAttribute (util/get-edit-block-container) "blockid")]
+      (wait-for-order-list! first-uuid true)
+      (util/press-seq "first")
+      (b/new-block "second")
+      (let [second-uuid (.getAttribute (util/get-edit-block-container) "blockid")]
+        (wait-for-order-list! second-uuid true)
+        (dotimes [_ (count "second")]
+          (k/backspace))
+        (util/wait-edit-content "")
+        (k/backspace)
+        (wait-for-order-list! second-uuid false)
+        (k/backspace)
+        (is (nil? (ls-api-call! :editor.getBlock second-uuid)))
+        (assert/assert-have-count (str "#ls-block-" second-uuid) 0)
+        (util/wait-edit-content "first")
+        (is (= first-uuid (.getAttribute (util/get-edit-block-container) "blockid")))))))
+
 (defn- press-keys-in-one-turn!
   "Dispatch the keys in a single JS turn so they arrive while Enter's insert
   is still pending in the db worker. Playwright's default slow-mo would
@@ -2297,6 +2334,9 @@
       (is (= marker (util/get-edit-content)))
       (w/click
        (.first (loc/filter ".page-reference .page-ref" :has-text target-page)))
+      (-> (w/-query "div[data-testid='page title'] .block-title-wrap")
+          assert/assert-that
+          (.hasText target-page))
       (is (= target-page (p/get-page-name)))
       (p/goto-page host-page)
       (assert/assert-is-visible
@@ -2343,8 +2383,43 @@
       (assert/assert-is-visible ".ui__popover-content a.menu-link")
       (w/click
        (.first (loc/filter ".page-reference .page-ref" :has-text target-page)))
+      (-> (w/-query "div[data-testid='page title'] .block-title-wrap")
+          assert/assert-that
+          (.hasText target-page))
       (is (= target-page (p/get-page-name)))
       (p/goto-page host-page)
       (assert/assert-is-visible
        (loc/filter ".ls-page-blocks .block-title-wrap" :has-text marker))
       (is (some #(string/starts-with? % marker) (util/get-page-blocks-contents))))))
+
+(deftest page-title-slash-validation-keeps-title-editable-test
+  (testing "after a slash page-name error, letters can still be typed without reload"
+    (let [page-name (str "sample-title-" (random-uuid))
+          other-page (str "another-title-" (random-uuid))
+          toast (loc/filter ".ui__toast.warning" :has-text "Page name can't include")]
+      (p/new-page page-name)
+      (w/click "div[data-testid='page title'] .block-title-wrap")
+      (assert/assert-editor-mode)
+      (util/move-cursor-to-end)
+      (util/press-seq "/bad")
+      (k/enter)
+      (assert/assert-is-visible toast)
+      (assert/assert-editor-mode)
+      ;; Dismissing the toast moves focus to its close button, so type first.
+      (util/press-seq "z")
+      (is (= (str page-name "/badz") (util/get-edit-content))
+          "letters must still be accepted in this page title after the slash error")
+      (util/get-editor)
+      (util/move-cursor-to-end)
+      (util/press-seq "y")
+      (is (= (str page-name "/badzy") (util/get-edit-content))
+          "letters still work after the toast remains visible")
+      (w/fill util/editor-q (str page-name "-fixed"))
+      (util/exit-edit)
+      (p/new-page other-page)
+      (w/click "div[data-testid='page title'] .block-title-wrap")
+      (assert/assert-editor-mode)
+      (util/move-cursor-to-end)
+      (util/press-seq "abc")
+      (is (= (str other-page "abc") (util/get-edit-content))
+          "other page titles must stay editable after the slash error"))))

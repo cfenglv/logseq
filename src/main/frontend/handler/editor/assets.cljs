@@ -125,7 +125,11 @@
    (fn [{:keys [new-pdf-assets repaired-assets] :as plan}
         {:keys [file ext checksum existing-asset asset-block] :as candidate}]
      (let [{:keys [status assets literature-status]} (when (= "pdf" ext)
-                                     (get reuse-results checksum))]
+                                     (get reuse-results checksum))
+           result (if (and existing-asset (not (#{:found :missing} status)))
+                    existing-asset
+                    (count (:blocks plan)))
+           plan (update plan :result-order conj result)]
        (cond
          (= :found status)
          (let [candidate (validate-asset-candidate! candidate)
@@ -176,7 +180,11 @@
                  plan))))
 
          existing-asset
-         (update plan :existing-assets conj existing-asset)
+         (cond-> (update plan :existing-assets conj existing-asset)
+           (:insert-existing-references? plan)
+           (update :blocks conj
+                   {:block/uuid (:block/uuid asset-block)
+                    :block/title (ref/->page-ref (:block/uuid existing-asset))}))
 
          :else
          (let [candidate (validate-asset-candidate! candidate)]
@@ -185,6 +193,7 @@
              (update :new-writes conj {:file (:file candidate)
                                        :file-path (str (:block/uuid asset-block) "." ext)}))))))
    (or initial-plan {:blocks []
+    :result-order []
     :new-writes []
     :repair-writes []
     :new-pdf-identifications []
@@ -235,7 +244,7 @@
     (p/resolved result)))
 
 (defn- <prepare-and-write-pdfs!
-  [repo files candidate-opts current! choices]
+  [repo files candidate-opts current! choices initial-plan]
   (let [created-paths (atom [])]
     (->
      (p/let [_ (current!)
@@ -296,7 +305,7 @@
                        (p/then (fn [[next-plan next-results]]
                                  (step (next remaining) next-plan next-results))))
                    (p/resolved plan)))]
-         (step (seq (medley/indexed files)) (build-asset-insert-plan [] {}) {})))
+         (step (seq (medley/indexed files)) initial-plan {})))
      (p/catch
       (fn [error]
         ;; Planning has not inserted any Asset yet. Recycle only files that
@@ -307,9 +316,9 @@
 (declare <db-based-save-assets!)
 
 (defn db-based-save-assets!
-  "Save incoming(pasted) assets to assets directory.
+  "Save incoming assets and return their entities in input order.
 
-   Returns: inserted native Asset or linked-block entities."
+   With :save-only?, save under Asset without changing the editor."
   [repo files & {:as opts}]
   (<db-based-save-assets! repo files opts))
 
@@ -589,15 +598,19 @@
                                            (nil? (:logseq.property.asset/type live-target)))))
                           (constantly {})
                           candidate-opts)
+           initial-plan (assoc (build-asset-insert-plan [] {})
+                               :insert-existing-references?
+                               (and (not (:save-only? opts))
+                                    (or target-block (and edit-block (not pdf-area?)))))
            plan
                (if bounded-pdf?
-                 (<prepare-and-write-pdfs! repo files prepare-opts current! pdf-choices)
+                 (<prepare-and-write-pdfs! repo files prepare-opts current! pdf-choices initial-plan)
                  (p/let [candidates (p/all
                     (for [[idx file] (medley/indexed files)]
                       (assets-handler/prepare-asset-block repo file (candidate-opts idx))))
          reuse-results (<pdf-reuse-results repo candidates reuse-pdf?
                                           identify-pdf?)]
-   (build-asset-insert-plan candidates reuse-results)))
+   (build-asset-insert-plan candidates reuse-results initial-plan)))
                [repo-dir asset-dir-rpath] (assets-handler/ensure-assets-dir! repo)
                asset-page (db-async/<invoke-db-worker :thread-api/pull repo
                                      [:block/uuid] :logseq.class/Asset)
@@ -608,7 +621,7 @@
                _latest-edit (when (and bounded-pdf?
                        (= (:block/uuid edit-block) (:block/uuid (state/get-edit-block))))
               (editor/save-block-aux! (state/get-edit-block) (state/get-edit-content) nil))
-               {:keys [blocks new-writes repair-writes existing-assets
+               {:keys [blocks new-writes repair-writes existing-assets result-order
        new-pdf-identifications pdf-filenames]}
                (if (and bounded-pdf? empty-target?)
                  (<preserve-edited-pdf-target! repo repo-dir asset-dir-rpath (:block/uuid edit-block) plan)
@@ -628,6 +641,9 @@
                repair-writes)))
                insert-to-current-block-page? (boolean (and (not target-block) (:block/uuid edit-block) (not pdf-area?)))
                target (cond
+        (:save-only? opts)
+        asset-page
+
         target-block
         target-block
 
@@ -644,7 +660,13 @@
                              :asset-page asset-page
                              :edit-block edit-block})))
          (when bounded-pdf? (current!))
-         (<insert-saved-asset-blocks! blocks empty-target? insert-to-current-block-page? edit-context edit-content edit-block target pdf-filenames repo identify-pdf? new-pdf-identifications on-literature-identification repo-dir asset-dir-rpath on-assets-saved files repair-writes))
+         (p/let [inserted (<insert-saved-asset-blocks! blocks empty-target? insert-to-current-block-page? edit-context edit-content edit-block target pdf-filenames repo identify-pdf? new-pdf-identifications on-literature-identification repo-dir asset-dir-rpath on-assets-saved files repair-writes)
+                 by-uuid (into {} (map (juxt :block/uuid identity)) inserted)]
+           (mapv (fn [result]
+                   (if (number? result)
+                     (get by-uuid (:block/uuid (nth blocks result)))
+                     result))
+                 result-order)))
        (p/catch
         (fn [error]
           (let [data (ex-data error)]
@@ -659,14 +681,16 @@
 
 (defn- <db-based-save-assets!
   [repo files {:keys [pdf-area? last-edit-block resume-unsaved-edit?
-                      reuse-existing-pdf? save-to-page target-block
+                      reuse-existing-pdf? save-to-page save-only? target-block
                       auto-identify-literature? on-literature-identification
                       literature-action? on-assets-saved pdf-choices]
                :as opts}]
-  (let [edit-context [(state/get-current-repo)
+  (let [target-block (when-not save-only? target-block)
+        last-edit-block (when-not save-only? last-edit-block)
+        edit-context [(state/get-current-repo)
                       (state/get-route-match)
                       (state/get-state :editor/editing?)]
-        state-edit-block (when-not target-block
+        state-edit-block (when-not (or save-only? target-block)
                            (state/get-edit-block))
         edit-content (when state-edit-block
                        (state/get-edit-content))

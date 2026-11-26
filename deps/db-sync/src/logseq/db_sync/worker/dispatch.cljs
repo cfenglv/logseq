@@ -7,6 +7,7 @@
             [logseq.db-sync.worker.auth :as auth]
             [logseq.db-sync.worker.asset-link :as asset-link]
             [logseq.db-sync.worker.handler.assets :as assets-handler]
+            [logseq.db-sync.worker.handler.discussion-push :as discussion-push]
             [logseq.db-sync.worker.handler.e2ee :as e2ee-handler]
             [logseq.db-sync.worker.handler.index :as index-handler]
             [logseq.db-sync.worker.handler.personal-access-token :as pat-handler]
@@ -34,7 +35,13 @@
         rewritten (platform/request (if upgrade?
                                       (.-url request)
                                       (.toString new-url))
-                                    request)]
+                                    request)
+        headers (.-headers rewritten)
+        actor (when-not upgrade?
+                (some-> request auth/token-from-request auth/unsafe-jwt-claims (aget "sub")))]
+    (.delete headers "x-logseq-sync-account")
+    (when (string? actor)
+      (.set headers "x-logseq-sync-account" actor))
     ;; Version overrides select the outer Worker. Durable Objects have their
     ;; own deployment assignment and reject an inherited override during a
     ;; split deployment.
@@ -210,6 +217,11 @@
 
          (= path "/openapi.json")
          (http/json-response nil (semantic-routes/openapi-document (or (aget env "COGNITO_ISSUER") "")))
+
+         (= path discussion-push/device-path)
+         (if (discussion-push/enabled? env)
+           (discussion-push/<register request env)
+           (http/error-response "Push notifications are unavailable" 503))
 
          (pat-handler/route? path)
          (pat-handler/handle request env)

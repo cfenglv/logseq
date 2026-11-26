@@ -44,3 +44,12 @@
   :literature/organization {:doc "This device's current explicit PDF organization progress."}
   :literature/file-not-local {:doc "The selected local PDF could not be read through the native Asset protocol."}
   :literature/import-state {:doc "Transient projection of the existing local Zotero import result."})
+
+(defkeywords
+  :stress/create-tree-uuids {:doc "Requested block UUIDs for an opted-in CLI stress tree trace."}
+  :stress/create-tree-apply {:doc "Snapshot of the worker DB immediately after the traced tree apply."}
+  :stress/lookup {:doc "Entity lookup wrapped by a traced CLI pull request."}
+  :stress/entity {:doc "Entity returned by the original pull in a traced CLI request."}
+  :stress/present {:doc "UUID presence flags in request order at an observed boundary."}
+  :stress/at-ms {:doc "Wall clock timestamp in milliseconds of a presence snapshot."}
+  :stress/returned-result {:doc "Whether the traced apply returned a non-nil outliner result."})

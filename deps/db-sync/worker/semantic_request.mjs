@@ -41,10 +41,10 @@ export function semanticRequestUrl(options, baseUrl) {
     const encryptedBody = /^\["~b[A-Za-z0-9+/]{16}","~b/.test(header);
     if (encryptedTitle && encryptedBody) {
       if (size > 27 + 4 * Math.ceil((MAX_ASSET_SIZE + 16) / 3)) {
-        throw new Error("encrypted asset exceeds the 100MB plaintext limit");
+        throw new Error("encrypted asset exceeds the 100 MiB plaintext limit");
       }
     } else {
-      if (size > MAX_ASSET_SIZE) throw new Error("decoded asset exceeds the 100MB limit");
+      if (size > MAX_ASSET_SIZE) throw new Error("decoded asset exceeds the 100 MiB limit");
       url.searchParams.set("size", String(size));
     }
   }
