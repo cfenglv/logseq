@@ -55,6 +55,12 @@
       raw
       (js->clj raw :keywordize-keys true))))
 
+(defn <verifies-graph-key? [key ciphertext]
+  (-> (p/let [aes-key (<import-aes-key key)
+              _ (<decrypt-text-aes aes-key ciphertext)]
+        true)
+      (p/catch (constantly false))))
+
 (defn- valid-texts? [texts]
   (and (sequential? texts) (seq texts)
          (<= (count texts) 100)

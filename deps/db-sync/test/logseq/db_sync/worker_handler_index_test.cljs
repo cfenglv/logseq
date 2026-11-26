@@ -255,7 +255,7 @@
                             (p/resolved
                              (and (= graph-id requested-graph-id)
                                   (= user-id requested-user-id))))
-                          index/<graph-encrypted-aes-key-upsert!
+                          index/<save-legacy-key!
                           (fn [_db requested-graph-id requested-user-id value]
                             (swap! stored assoc
                                    [requested-graph-id requested-user-id] value)

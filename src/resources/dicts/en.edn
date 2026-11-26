@@ -899,12 +899,15 @@
  :graph/left "Left graph."
  :graph/link-count (fn [n] (str n " " (if (= 1 n) "link" "links")))
  :graph/local-graphs "Local graphs:"
+ :graph/managed-key-label "Server-managed encryption"
  :graph/name-placeholder "your graph name"
+ :graph/no-encryption-label "No graph encryption"
  :graph/no-selected-node "No graph node selected."
  :graph/node-count (fn [n] (str n " " (if (= 1 n) "node" "nodes")))
  :graph/open-folder-action "Open graph folder"
  :graph/open-in-another-tab-action "Open in another tab"
  :graph/open-selected-node "Open {1}"
+ :graph/password-encryption-label "End-to-end encryption with a password"
  :graph/preparing "Preparing"
  :graph/refresh-remote-graphs "Refresh remote graphs"
  :graph/remote-graphs "Remote graphs:"

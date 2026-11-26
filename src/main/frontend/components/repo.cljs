@@ -111,7 +111,7 @@
                   (p/finally hide-upload-log!)))))))))
 
 (hsx/defc normalized-graph-label
-  [{:keys [url remote?] :as graph} on-click]
+  [{:keys [url remote? managed-key?] :as graph} on-click]
   (when graph
     [:span.flex.items-center
      (let [local-dir (config/get-local-dir url)
@@ -121,7 +121,9 @@
                                :on-click #(on-click graph)}
          [:span graph-name]
          (when remote?
-           [:strong.px-1.flex.items-center (ui/icon (graph-sync-icon-name graph))])]])]))
+           [:strong.px-1.flex.items-center
+            {:title (when managed-key? (t :graph/managed-key-label))}
+            (ui/icon (graph-sync-icon-name graph))])]])]))
 
 (defn sort-repos-with-metadata-local
   [repos]
@@ -765,13 +767,22 @@
   [rtc-group?]
   (let [[creating-db? set-creating-db?] (hooks/use-state false)
         [cloud? set-cloud?] (hooks/use-state false)
-        [graph-e2ee? set-graph-e2ee?] (hooks/use-state true)
+        [selected-key-mode set-key-mode] (hooks/use-state nil)
         [e2ee-rsa-key-ensured? set-e2ee-rsa-key-ensured?] (hooks/use-state nil)
+        _ (rfx/use-sub [:rtc/managed-key-capability])
+        managed-keys-supported? (rtc-handler/managed-keys-supported?)
+        key-mode (or selected-key-mode (if managed-keys-supported? "managed" "e2ee"))
+        managed-key? (= key-mode "managed")
+        graph-e2ee? (not= key-mode "none")
+        password-encryption? (= key-mode "e2ee")
+        cloud-pending? (and cloud? (or (nil? managed-keys-supported?)
+                                      (and password-encryption? (not e2ee-rsa-key-ensured?))))
         input-ref (hooks/create-ref)
         new-db-f (fn new-db-f
                    [graph-name]
                    (when-not (or (string/blank? graph-name)
-                                 creating-db?)
+                                 creating-db?
+                                 cloud-pending?)
                      (if (invalid-graph-name? graph-name)
                        (invalid-graph-name-warning)
                        (do
@@ -781,7 +792,7 @@
                            (when cloud?
                              (->
                               (p/do
-                                (rtc-handler/<rtc-create-graph-and-start-sync! repo graph-e2ee?))
+                                (rtc-handler/<rtc-create-graph-and-start-sync! repo graph-e2ee? managed-key?))
                               (p/catch handle-cloud-graph-error!)
                               (p/finally (fn []
                                            (set-creating-db? false)))))
@@ -799,18 +810,25 @@
 
     (hooks/use-effect!
      (fn []
+       (when (and cloud? (nil? managed-keys-supported?))
+         (-> (rtc-handler/<get-remote-graphs)
+             (p/catch handle-cloud-graph-error!))))
+     [cloud? managed-keys-supported?])
+
+    (hooks/use-effect!
+     (fn []
        (let [token (state/get-auth-id-token)
              user-uuid (user-handler/user-uuid)
              refresh-token (state/get-auth-refresh-token)]
          (ensure-e2ee-rsa-key-for-cloud!
-          {:cloud? cloud?
-           :graph-e2ee? graph-e2ee?
+          {:cloud? (and cloud? (some? managed-keys-supported?))
+           :graph-e2ee? password-encryption?
            :refresh-token refresh-token
            :token token
            :user-uuid user-uuid
            :e2ee-rsa-key-ensured? e2ee-rsa-key-ensured?}
           set-e2ee-rsa-key-ensured?)))
-     [cloud? graph-e2ee?])
+     [cloud? managed-keys-supported? password-encryption?])
 
     [:div.new-graph.flex.flex-col.gap-4.p-1.pt-2
      (shui/input
@@ -833,18 +851,25 @@
           {:for "rtc-sync"}
           (t :graph/use-sync-label)]
          (when cloud?
-           [:div.flex.flex-row.items-center.gap-1.ml-3
-            (shui/checkbox
-             {:id "rtc-graph-e2ee"
-              :checked graph-e2ee?
-              :on-checked-change
-              (fn []
-                (set-graph-e2ee? (not graph-e2ee?)))})
-            [:label.opacity-70.text-sm
-             {:for "rtc-graph-e2ee"}
-             (t :graph/encrypt-data-label)]])]])
+           (if managed-keys-supported?
+             [:select.ml-3
+              {:aria-label (t :graph/encrypt-data-label)
+               :value key-mode
+               :on-change #(set-key-mode (.. % -target -value))}
+              [:option {:value "managed"} (t :graph/managed-key-label)]
+              [:option {:value "e2ee"} (t :graph/password-encryption-label)]
+              [:option {:value "none"} (t :graph/no-encryption-label)]]
+             [:div.flex.flex-row.items-center.gap-1.ml-3
+              (shui/checkbox
+               {:id "rtc-graph-e2ee"
+                :checked graph-e2ee?
+                :disabled (nil? managed-keys-supported?)
+                :on-checked-change (fn [] (set-key-mode (if graph-e2ee? "none" "e2ee")))})
+              [:label.opacity-70.text-sm
+               {:for "rtc-graph-e2ee"}
+               (t :graph/encrypt-data-label)]]))]])
      (shui/button
-      {:disabled (and cloud? graph-e2ee? (not e2ee-rsa-key-ensured?))
+      {:disabled cloud-pending?
        :on-click #(submit! % true)
        :on-key-down submit!}
       (if creating-db?

@@ -159,6 +159,8 @@ pnpm test:node-adapter
 | DB_SYNC_DATA_DIR | Data directory for sqlite + assets |
 | DB_SYNC_STORAGE_DRIVER | Storage backend selection (sqlite) |
 | DB_SYNC_ASSETS_DRIVER | Assets backend selection (filesystem) |
+| DB_SYNC_MANAGED_KEY_SECRET | Base64-encoded 32-byte secret for server-managed graph keys. Back it up separately from the database. |
+| DB_SYNC_MANAGED_KEY_ADOPT_GRAPHS | Comma-separated IDs of existing encrypted graphs authorized for key adoption by their owners. |
 | SENTRY_DSN | Sentry DSN |
 | SENTRY_RELEASE | Release identifier for Sentry events and sourcemaps |
 | SENTRY_ENVIRONMENT | Sentry environment name (prod, staging, etc.) |

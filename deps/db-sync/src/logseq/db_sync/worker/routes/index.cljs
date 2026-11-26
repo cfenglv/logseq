@@ -27,6 +27,8 @@
     ["/graphs/:graph-id"
      ["/aes-key" {:methods {"GET" :e2ee/graph-aes-key-get
                             "POST" :e2ee/graph-aes-key-post}}]
+     ["/managed-key" {:methods {"GET" :e2ee/managed-key-get
+                                "POST" :e2ee/managed-key-adopt}}]
      ["/grant-access" {:methods {"POST" :e2ee/grant-access}}]]]])
 
 (def ^:private router

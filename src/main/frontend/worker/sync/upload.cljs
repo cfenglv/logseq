@@ -253,7 +253,7 @@
      :graph-e2ee? graph-e2ee?}))
 
 (defn- <create-remote-graph-aux!
-  [repo {:keys [graph-e2ee? graph-ready-for-use?]}]
+  [repo {:keys [graph-e2ee? graph-ready-for-use? managed-key?]}]
   (let [base (http-base-url)
         graph-name (some-> repo common-config/strip-leading-db-version-prefix)
         schema-version (some-> (worker-state/get-datascript-conn repo)
@@ -272,13 +272,14 @@
       :else
       (do
         (sync-util/require-auth-token! {:repo repo :field :auth-token})
-        (p/let [_ (when graph-e2ee?
+        (p/let [_ (when (and graph-e2ee? (not managed-key?))
                     (sync-crypt/ensure-user-rsa-keys! {:ensure-server? true}))
                 body (coerce-http-request :graphs/create
-                                          {:graph-name graph-name
-                                           :schema-version schema-version
-                                           :graph-e2ee? graph-e2ee?
-                                           :graph-ready-for-use? (not= false graph-ready-for-use?)})
+                                          (cond-> {:graph-name graph-name
+                                                   :schema-version schema-version
+                                                   :graph-e2ee? graph-e2ee?
+                                                   :graph-ready-for-use? (not= false graph-ready-for-use?)}
+                                            managed-key? (assoc :managed-key? true)))
                 _ (when (nil? body)
                     (fail-fast :db-sync/invalid-field {:repo repo
                                                        :field :create-graph-body}))
@@ -295,6 +296,10 @@
             (fail-fast :db-sync/missing-field {:repo repo
                                                :field :graph-id
                                                :op :create-graph}))
+          (when managed-key?
+            (when-not (:managed-key? result)
+              (fail-fast :db-sync/managed-key-unavailable {:repo repo}))
+            (sync-crypt/mark-managed-graph! graph-id))
           (persist-upload-graph-identity! repo graph-id graph-e2ee?)
           {:graph-id graph-id
            :graph-e2ee? graph-e2ee?})))))
@@ -324,7 +329,7 @@
   (= target-graph-name graph-name))
 
 (defn create-remote-graph!
-  [repo {:keys [graph-e2ee? graph-ready-for-use?]}]
+  [repo {:keys [graph-e2ee? managed-key?] :as opts}]
   (let [target-graph-name (some-> repo common-config/strip-leading-db-version-prefix)]
     (cond
       (not (seq target-graph-name))
@@ -345,12 +350,12 @@
           (fail-upload-graph-already-exists! repo {:graph-name target-graph-name})
 
           :else
-          (p/let [_ (sync-crypt/<preflight-upload-e2ee! repo graph-e2ee?)]
-            (<create-remote-graph-aux! repo {:graph-e2ee? graph-e2ee?
-                                             :graph-ready-for-use? graph-ready-for-use?})))))))
+          (p/let [_ (when-not managed-key?
+                      (sync-crypt/<preflight-upload-e2ee! repo graph-e2ee?))]
+            (<create-remote-graph-aux! repo opts)))))))
 
 (defn upload-graph!
-  [repo]
+  [repo & [{:keys [managed-key?]}]]
   (let [base (http-base-url)
         update-progress (fn [payload]
                           (worker-util/post-message :rtc-log
@@ -360,9 +365,10 @@
       (p/rejected (ex-info "db-sync missing base"
                            {:repo repo :base base}))
       (if-let [source-conn (worker-state/get-datascript-conn repo)]
-        (p/let [graph-e2ee? (normalize-graph-e2ee? (sync-crypt/graph-e2ee? repo))
-                {:keys [graph-id]} (create-remote-graph! repo {:graph-e2ee? graph-e2ee?
-                                                               :graph-ready-for-use? false})]
+        (p/let [graph-e2ee? (or managed-key? (normalize-graph-e2ee? (sync-crypt/graph-e2ee? repo)))
+                {:keys [graph-id]} (create-remote-graph!
+                                    repo (cond-> {:graph-e2ee? graph-e2ee? :graph-ready-for-use? false}
+                                           managed-key? (assoc :managed-key? true)))]
           (p/let [aes-key (when graph-e2ee?
                             (sync-crypt/<ensure-graph-aes-key repo graph-id))
                   _ (when (and graph-e2ee? (nil? aes-key))

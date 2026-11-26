@@ -46,6 +46,8 @@
   :literature/import-state {:doc "Transient projection of the existing local Zotero import result."})
 
 (defkeywords
+  :rtc/managed-key-capability {:doc "Whether the current graph session's sync service supports managed graph keys."}
+  :rtc/graph-key-policies {:doc "Graph key modes reported by the service for the current account."}
   :stress/create-tree-uuids {:doc "Requested block UUIDs for an opted-in CLI stress tree trace."}
   :stress/create-tree-apply {:doc "Snapshot of the worker DB immediately after the traced tree apply."}
   :stress/lookup {:doc "Entity lookup wrapped by a traced CLI pull request."}

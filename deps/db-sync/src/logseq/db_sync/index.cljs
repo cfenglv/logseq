@@ -164,11 +164,15 @@
                         "schema_version TEXT,"
                         "graph_e2ee INTEGER DEFAULT 1,"
                         "graph_ready_for_use INTEGER DEFAULT 1,"
+                        "managed_key_ciphertext TEXT,"
                         "created_at INTEGER,"
                         "updated_at INTEGER"
                         ");"))
    (<ensure-graph-e2ee-column! db)
    (<ensure-graph-ready-for-use-column! db)
+   (p/let [columns (common/<d1-all db "pragma table_info(graphs)")]
+     (when-not (some #(= "managed_key_ciphertext" (aget % "name")) (common/get-sql-rows columns))
+       (common/<d1-run db "alter table graphs add column managed_key_ciphertext TEXT")))
    (common/<d1-run db
                    (str "create table if not exists users ("
                         "id TEXT primary key,"
@@ -300,11 +304,11 @@
                      graph-id "User navigation" user-id "65" now now)
      graph-id)))
 
-(defn <index-list [db user-id]
+(defn <index-list [db user-id & [adoption-graph-ids]]
   (if (string? user-id)
     (p/let [result (common/<d1-all db
                                    (str "select g.graph_id, g.user_id, g.graph_name, g.schema_version, g.graph_e2ee, g.graph_ready_for_use, g.created_at, g.updated_at, "
-                                        "m.role, m.invited_by "
+                                        "m.role, m.invited_by, g.managed_key_ciphertext is not null as managed_key "
                                         "from graphs g "
                                         "left join graph_members m on g.graph_id = m.graph_id and m.user_id = ? "
                                         "where (g.user_id = ? or m.user_id = ?) and g.graph_id <> ? "
@@ -315,17 +319,67 @@
                                    (navigation/graph-id user-id))
             rows (common/get-sql-rows result)]
       (mapv (fn [row]
-              {:graph-id (aget row "graph_id")
-               :graph-name (aget row "graph_name")
-               :schema-version (aget row "schema_version")
-               :graph-e2ee? (graph-e2ee-sql->bool (aget row "graph_e2ee"))
-               :graph-ready-for-use? (graph-ready-for-use-sql->bool (aget row "graph_ready_for_use"))
-               :role (aget row "role")
-               :invited-by (aget row "invited_by")
-               :created-at (aget row "created_at")
-               :updated-at (aget row "updated_at")})
+              (let [graph-id (aget row "graph_id")
+                    encrypted? (graph-e2ee-sql->bool (aget row "graph_e2ee"))
+                    ready? (graph-ready-for-use-sql->bool (aget row "graph_ready_for_use"))
+                    managed? (= 1 (aget row "managed_key"))]
+                (cond-> {:graph-id graph-id
+                         :graph-name (aget row "graph_name")
+                         :schema-version (aget row "schema_version")
+                         :graph-e2ee? encrypted?
+                         :graph-ready-for-use? ready?
+                         :role (aget row "role")
+                         :invited-by (aget row "invited_by")
+                         :created-at (aget row "created_at")
+                         :updated-at (aget row "updated_at")}
+                  managed? (assoc :managed-key? true)
+                  (and encrypted? ready? (not managed?) (= user-id (aget row "user_id"))
+                       (contains? adoption-graph-ids graph-id))
+                  (assoc :can-adopt-managed-key? true))))
             (filter normal-graph-row? rows)))
     []))
+
+(defn <create-managed-graph!
+  [db graph-id graph-name owner-id schema-version ready? ciphertext]
+  (let [now (common/now-ms)]
+    (common/<d1-batch!
+     db
+     [["insert into graphs (graph_id, graph_name, user_id, schema_version, graph_e2ee, graph_ready_for_use, managed_key_ciphertext, created_at, updated_at) values (?, ?, ?, ?, 1, ?, ?, ?, ?)"
+       graph-id graph-name owner-id schema-version (graph-ready-for-use-bool->sql ready?) ciphertext now now]
+      ["insert into graph_members (user_id, graph_id, role, invited_by, created_at) values (?, ?, 'manager', ?, ?)"
+       owner-id graph-id owner-id now]])))
+
+(defn <managed-key-record [db graph-id & [member-id]]
+  (let [sql (str "select user_id, graph_e2ee, graph_ready_for_use, managed_key_ciphertext from graphs g where g.graph_id = ?"
+                 (when member-id
+                   (str " and (g.user_id = ? or exists (select 1 from graph_members m "
+                        "where m.graph_id = g.graph_id and m.user_id = ?))")))
+        args (if member-id [graph-id member-id member-id] [graph-id])]
+    (p/let [result (apply common/<d1-all db {:session "first-primary"} sql args)]
+      (when-let [row (first (common/get-sql-rows result))]
+        {:owner-id (aget row "user_id")
+         :encrypted? (graph-e2ee-sql->bool (aget row "graph_e2ee"))
+         :ready? (graph-ready-for-use-sql->bool (aget row "graph_ready_for_use"))
+         :ciphertext (aget row "managed_key_ciphertext")}))))
+
+(defn <adopt-managed-key! [db graph-id owner-id ciphertext]
+  (common/<d1-run db
+                  (str "update graphs set managed_key_ciphertext = ? where graph_id = ? and user_id = ? "
+                       "and graph_e2ee = 1 and graph_ready_for_use = 1 and managed_key_ciphertext is null")
+                  ciphertext graph-id owner-id))
+
+(defn <save-legacy-key! [db graph-id user-id ciphertext]
+  (let [now (common/now-ms)]
+    (p/let [^js result (common/<d1-run
+                        db
+                        (str "insert into graph_aes_keys (graph_id, user_id, encrypted_aes_key, created_at, updated_at) "
+                             "select ?, ?, ?, ?, ? where not exists "
+                             "(select 1 from graphs where graph_id = ? and managed_key_ciphertext is not null) "
+                             "or exists (select 1 from graph_aes_keys where graph_id = ? and user_id = ?) "
+                             "on conflict(graph_id, user_id) do update set "
+                             "encrypted_aes_key = excluded.encrypted_aes_key, updated_at = excluded.updated_at")
+                        graph-id user-id ciphertext now now graph-id graph-id user-id)]
+      (pos? (or (some-> result .-meta .-changes) (some-> result .-changes) 0)))))
 
 (defn decode-semantic-graph-cursor [cursor]
   (when (string? cursor)

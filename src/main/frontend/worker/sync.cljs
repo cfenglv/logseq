@@ -10,6 +10,7 @@
    [frontend.worker.sync.assets :as sync-assets]
    [frontend.worker.sync.auth :as sync-auth]
    [frontend.worker.sync.client-op :as client-op]
+   [frontend.worker.sync.crypt :as sync-crypt]
    [frontend.worker.sync.download :as sync-download]
    [frontend.worker.sync.handle-message :as sync-handle-message]
    [frontend.worker.sync.presence :as sync-presence]
@@ -468,7 +469,9 @@
   (p/let [token (<resolve-ws-token)
           private? (navigation-sync/private-client? client)
           _ (when private? (navigation-sync/assert-active! client))
-          _ (when private? (navigation-sync/<initialize! client token))
+          _ (if private?
+              (navigation-sync/<initialize! client token)
+              (sync-crypt/<adopt-graph-key-if-authorized! repo (:graph-id client)))
           _ (when private? (navigation-sync/assert-active! client))
           connected (connect! repo client url token)]
     (reset! worker-state/*db-sync-client connected)
@@ -665,8 +668,8 @@
   (sync-apply/rehydrate-large-titles-from-db! repo graph-id))
 
 (defn upload-graph!
-  [repo]
-  (sync-upload/upload-graph! repo))
+  [repo & [opts]]
+  (sync-upload/upload-graph! repo opts))
 
 (defn create-remote-graph!
   [repo opts]

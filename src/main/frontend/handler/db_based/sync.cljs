@@ -96,6 +96,13 @@
 
 (declare coerce-http-response)
 (declare <sync-auth-state-to-db-worker!)
+(declare <get-remote-graphs)
+
+(defn managed-keys-supported?
+  []
+  (let [[session supported?] (state/get-state :rtc/managed-key-capability)]
+    (when (and session (= session (state/get-state :auth/graph-session)))
+      supported?)))
 
 (defn- <fetch-response
   [url opts]
@@ -278,7 +285,14 @@
 (defn <sync-auth-state-to-db-worker!
   []
   (p/let [_ (user-handler/<ensure-id&access-token!)
-          payload (user-handler/sync-app-state-payload)]
+          policies (when (some? (managed-keys-supported?))
+                     (into {}
+                           (keep (fn [{:keys [GraphUUID managed-key? can-adopt-managed-key?]}]
+                                   (when (or managed-key? can-adopt-managed-key?)
+                                     [(str GraphUUID) (if managed-key? :managed :adopt)])))
+                           (state/get-rtc-graphs)))
+          payload (assoc (user-handler/sync-app-state-payload)
+                         :rtc/graph-key-policies {[(http-base) (user-handler/user-uuid)] policies})]
     (state/<invoke-db-worker :thread-api/sync-app-state payload)))
 
 (defn <get-user-rsa-key-pair
@@ -296,8 +310,10 @@
     (if (should-start-rtc? repo)
       (do
         (log/info :db-sync/start {:repo repo})
-        (p/let [_ (<sync-auth-state-to-db-worker!)]
-          (state/<invoke-db-worker :thread-api/db-sync-start repo)))
+        (p/let [_ (<sync-auth-state-to-db-worker!)
+                _ (state/<invoke-db-worker :thread-api/db-sync-start repo)]
+          (when (:can-adopt-managed-key? (remote-graph repo))
+            (<get-remote-graphs))))
       (do
         (log/info :db-sync/skip-start {:repo repo :reason :graph-not-in-remote-list
                                        :remote-graphs-loading? (:rtc/loading-graphs? (state/get-state))})
@@ -358,7 +374,12 @@
    (<rtc-create-graph! repo graph-e2ee? true))
   ([repo graph-e2ee? graph-ready-for-use?]
    (state/<invoke-db-worker :thread-api/db-sync-create-remote-graph
-                           repo graph-e2ee? graph-ready-for-use?)))
+                           repo graph-e2ee? graph-ready-for-use?))
+  ([repo graph-e2ee? graph-ready-for-use? managed-key?]
+   (if managed-key?
+     (state/<invoke-db-worker :thread-api/db-sync-create-remote-graph
+                             repo graph-e2ee? graph-ready-for-use? {:managed-key? true})
+     (<rtc-create-graph! repo graph-e2ee? graph-ready-for-use?))))
 
 (defn <rtc-delete-graph!
   [graph-uuid _schema-version]
@@ -445,11 +466,14 @@
                            (fetch-json (str base "/graphs")
                                        {:method "GET"}
                                        {:response-schema :graphs/list}))
-                    _ (when (current-session?)
+                    _ (when (and (current-session?)
+                                 (not (:managed-keys-supported? resp))
+                                 (not-any? :managed-key? (:graphs resp)))
                         (<ensure-user-rsa-keys-on-server! {:server-rsa-keys-exists?
                                                            (:user-rsa-keys-exists? resp)}))]
               (if (current-session?)
                 (let [graphs (remote-graph-list (:graphs resp))]
+                  (state/set-state! :rtc/managed-key-capability [session (true? (:managed-keys-supported? resp))])
                   (state/set-state! :rtc/graphs graphs)
                   (repo-handler/refresh-repos!)
                   graphs)
@@ -505,7 +529,10 @@
                               :body (js/JSON.stringify (clj->js body))}
                              {:response-schema :graph-members/create})
                repo (state/get-current-repo)
-               _ (<grant-graph-access-for-invite! repo graph-uuid email)
+               graphs (when (managed-keys-supported?) (<get-remote-graphs))
+               managed? (some #(and (= graph-uuid (str (:GraphUUID %))) (:managed-key? %))
+                              (or graphs (state/get-rtc-graphs)))
+               _ (when-not managed? (<grant-graph-access-for-invite! repo graph-uuid email))
                _ (<rtc-get-users-info true)]
          (notification/show! (t :sync/invitation-sent) :success))
        (p/catch (fn [e]
@@ -553,8 +580,11 @@
     (reject-graph-operation-in-progress :upload operation)
     (do
       (state/set-state! :rtc/uploading? true)
-      (-> (p/let [_ (<sync-auth-state-to-db-worker!)
-                  _ (state/<invoke-db-worker :thread-api/db-sync-upload-graph repo)
+      (-> (p/let [_ (when (nil? (managed-keys-supported?)) (<get-remote-graphs))
+                  _ (<sync-auth-state-to-db-worker!)
+                  _ (if (managed-keys-supported?)
+                      (state/<invoke-db-worker :thread-api/db-sync-upload-graph repo {:managed-key? true})
+                      (state/<invoke-db-worker :thread-api/db-sync-upload-graph repo))
                   _ (<get-remote-graphs)
                   _ (state/set-state! :rtc/uploading? false)
                   _ (<rtc-start! repo)]
@@ -564,8 +594,10 @@
               (state/set-state! :rtc/uploading? false)))))))
 
 (defn <rtc-create-graph-and-start-sync!
-  [repo graph-e2ee?]
-  (p/let [graph-id (<rtc-create-graph! repo graph-e2ee? true)]
+  [repo graph-e2ee? & [managed-key?]]
+  (p/let [graph-id (if managed-key?
+                    (<rtc-create-graph! repo graph-e2ee? true true)
+                    (<rtc-create-graph! repo graph-e2ee? true))]
     (when (nil? graph-id)
       (throw (ex-info "graph id doesn't exist when creating remote graph" {:repo repo})))
     (p/do!

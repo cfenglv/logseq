@@ -56,13 +56,24 @@
   [sql sql-str & args]
   (.apply (.-exec sql) sql (to-array (cons sql-str args))))
 
+(defn- bound-statement [^js db sql-str args]
+  (let [^js stmt (.prepare db sql-str)]
+    (if (seq args)
+      (.apply (.-bind stmt) stmt (to-array args))
+      stmt)))
+
 (defn <d1-run
   [^js db sql-str & args]
-  (p/let [^js stmt (.prepare db sql-str)
-          ^js stmt (if (seq args)
-                     (.apply (.-bind stmt) stmt (to-array args))
-                     stmt)]
+  (p/let [^js stmt (bound-statement db sql-str args)]
     (.run stmt)))
+
+(defn <d1-batch! [^js db queries]
+  (p/let [statements (mapv (fn [[sql & args]]
+                            (bound-statement db sql args))
+                          queries)]
+    (if (fn? (.-batch db))
+      (.batch db (to-array statements))
+      (.transaction db #(mapv (fn [^js stmt] (.run stmt)) statements)))))
 
 (defn- with-session-db [^js db session-mode]
   (let [with-session (.-withSession db)]

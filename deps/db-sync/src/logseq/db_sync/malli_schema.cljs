@@ -237,6 +237,8 @@
    [:graph-name :string]
    [:schema-version {:optional true} [:maybe :string]]
    [:graph-e2ee? {:optional true} :boolean]
+   [:managed-key? {:optional true} :boolean]
+   [:can-adopt-managed-key? {:optional true} :boolean]
    [:graph-ready-for-use? {:optional true} :boolean]
    [:role {:optional true} [:maybe graph-member-role-schema]]
    [:invited-by {:optional true} [:maybe :string]]
@@ -263,6 +265,7 @@
 (def graphs-list-response-schema
   [:map
    [:graphs [:sequential graph-info-schema]]
+   [:managed-keys-supported? {:optional true} :boolean]
    [:user-rsa-keys-exists? {:optional true} :boolean]])
 
 (def graph-create-request-schema
@@ -270,12 +273,14 @@
    [:graph-name :string]
    [:schema-version {:optional true} [:maybe :string]]
    [:graph-e2ee? {:optional true} :boolean]
+   [:managed-key? {:optional true} :boolean]
    [:graph-ready-for-use? {:optional true} :boolean]])
 
 (def graph-create-response-schema
   [:map
    [:graph-id :string]
    [:graph-e2ee? {:optional true} :boolean]
+   [:managed-key? {:optional true} :boolean]
    [:graph-ready-for-use? {:optional true} :boolean]])
 
 (def graph-access-response-schema http-ok-response-schema)

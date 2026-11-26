@@ -5,6 +5,7 @@
             [logseq.db-sync.common :as common]
             [logseq.db-sync.index :as index]
             [logseq.db-sync.worker.auth :as auth]
+            [logseq.db-sync.worker.handler.managed-key :as managed-key]
             [logseq.db-sync.worker.handler.user-profile :as user-profile]
             [logseq.db-sync.worker.http :as http]
             [logseq.db-sync.worker.routes.index :as routes]
@@ -107,14 +108,18 @@
 
       :graphs/list
       (if (string? user-id)
-        (p/let [graphs (index/<index-list db user-id)
+        (p/let [eligible (managed-key/adoption-graph-ids env)
+                graphs (if (seq eligible)
+                         (index/<index-list db user-id eligible)
+                         (index/<index-list db user-id))
                 user-rsa-key-pair (index/<user-rsa-key-pair db user-id)
                 user-rsa-keys-exists?
                 (and (string? (:public-key user-rsa-key-pair))
                      (string? (:encrypted-private-key user-rsa-key-pair)))]
           (http/json-response :graphs/list
-                              {:graphs graphs
-                               :user-rsa-keys-exists? user-rsa-keys-exists?}))
+                              (cond-> {:graphs graphs
+                                       :user-rsa-keys-exists? user-rsa-keys-exists?}
+                                (managed-key/configured? env) (assoc :managed-keys-supported? true))))
         (http/unauthorized))
 
       :graphs/create
@@ -133,23 +138,36 @@
                      (http/bad-request "invalid body")
 
                      :else
-                     (p/let [{:keys [graph-name schema-version graph-e2ee? graph-ready-for-use?]} body
+                     (p/let [{:keys [graph-name schema-version graph-e2ee? graph-ready-for-use? managed-key?]} body
                              graph-e2ee? (if (nil? graph-e2ee?) true (true? graph-e2ee?))
                              graph-ready-for-use? (if (nil? graph-ready-for-use?) true (true? graph-ready-for-use?))
                              name-exists? (index/<graph-name-exists? db graph-name user-id)
-                             user-rsa-key-pair (index/<user-rsa-key-pair db user-id)
+                             user-rsa-key-pair (when (and graph-e2ee? (not managed-key?))
+                                                 (index/<user-rsa-key-pair db user-id))
                              has-user-rsa-key-pair?
                              (and (string? (:public-key user-rsa-key-pair))
                                   (string? (:encrypted-private-key user-rsa-key-pair)))]
-                       (if name-exists?
-                         (http/bad-request "duplicate graph name")
-                         (if (and graph-e2ee? (not has-user-rsa-key-pair?))
-                           (http/bad-request "missing user rsa key pair")
-                           (p/let [_ (index/<index-upsert! db graph-id graph-name user-id schema-version graph-e2ee? graph-ready-for-use?)
-                                   _ (index/<graph-member-upsert! db graph-id user-id "manager" user-id)]
-                             (http/json-response :graphs/create {:graph-id graph-id
-                                                                 :graph-e2ee? graph-e2ee?
-                                                                 :graph-ready-for-use? graph-ready-for-use?}))))))))))
+                       (cond
+                         name-exists? (http/bad-request "duplicate graph name")
+                         (and managed-key? (not graph-e2ee?)) (http/bad-request "managed graphs require encryption")
+                         (and managed-key? (not (managed-key/configured? env)))
+                         (http/error-response "managed graph key unavailable" 503)
+                         (and graph-e2ee? (not managed-key?) (not has-user-rsa-key-pair?))
+                         (http/bad-request "missing user rsa key pair")
+                         :else
+                         (p/do!
+                          (if managed-key?
+                            (p/let [ciphertext (managed-key/<new-sealed-key env graph-id)]
+                              (index/<create-managed-graph! db graph-id graph-name user-id schema-version
+                                                            graph-ready-for-use? ciphertext))
+                            (p/do!
+                             (index/<index-upsert! db graph-id graph-name user-id schema-version graph-e2ee? graph-ready-for-use?)
+                             (index/<graph-member-upsert! db graph-id user-id "manager" user-id)))
+                          (http/json-response :graphs/create
+                                              (cond-> {:graph-id graph-id
+                                                       :graph-e2ee? graph-e2ee?
+                                                       :graph-ready-for-use? graph-ready-for-use?}
+                                                managed-key? (assoc :managed-key? true)))))))))))
 
       :graphs/access
       (cond
@@ -325,10 +343,13 @@
         (p/let [access? (index/<user-has-access-to-graph? db graph-id user-id)]
           (if (not access?)
             (http/forbidden)
-            (p/let [encrypted-aes-key (index/<graph-encrypted-aes-key db graph-id user-id)]
-              (http/json-response :e2ee/graph-aes-key
-                                  {:encrypted-aes-key encrypted-aes-key
-                                   :encrypted-aes-key-base64 (transit->base64 encrypted-aes-key)})))))
+            (p/let [encrypted-aes-key (index/<graph-encrypted-aes-key db graph-id user-id)
+                    record (when-not encrypted-aes-key (index/<managed-key-record db graph-id))]
+              (if (:ciphertext record)
+                (http/error-response "update Logseq to open this managed graph" 409)
+                (http/json-response :e2ee/graph-aes-key
+                                    {:encrypted-aes-key encrypted-aes-key
+                                     :encrypted-aes-key-base64 (transit->base64 encrypted-aes-key)}))))))
 
       :e2ee/graph-aes-key-post
       (cond
@@ -348,8 +369,17 @@
                          (if (not access?)
                            (http/forbidden)
                            (let [{:keys [encrypted-aes-key]} body]
-                             (p/let [_ (index/<graph-encrypted-aes-key-upsert! db graph-id user-id encrypted-aes-key)]
-                               (http/json-response :e2ee/graph-aes-key {:encrypted-aes-key encrypted-aes-key})))))))))))
+                             (p/let [saved? (index/<save-legacy-key! db graph-id user-id encrypted-aes-key)]
+                               (if saved?
+                                 (http/json-response :e2ee/graph-aes-key {:encrypted-aes-key encrypted-aes-key})
+                                 (http/error-response "update Logseq to open this managed graph" 409))))))))))))
+
+      (:e2ee/managed-key-get :e2ee/managed-key-adopt)
+      (cond
+        (not (string? user-id)) (http/unauthorized)
+        (some? (aget claims "pat_id")) (http/forbidden)
+        (= :e2ee/managed-key-get (:handler route)) (managed-key/<read-key db env graph-id user-id)
+        :else (managed-key/<adopt-key db env url request graph-id user-id))
 
       :e2ee/grant-access
       (if (not (string? user-id))

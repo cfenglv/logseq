@@ -62,13 +62,14 @@
   (db-sync/list-remote-graphs!))
 
 (def-thread-api :thread-api/db-sync-upload-graph
-  [repo]
-  (db-sync/upload-graph! repo))
+  [repo & [opts]]
+  (db-sync/upload-graph! repo opts))
 
 (def-thread-api :thread-api/db-sync-create-remote-graph
-  [repo graph-e2ee? graph-ready-for-use?]
-  (db-sync/create-remote-graph! repo {:graph-e2ee? graph-e2ee?
-                                      :graph-ready-for-use? graph-ready-for-use?}))
+  [repo graph-e2ee? graph-ready-for-use? & [opts]]
+  (db-sync/create-remote-graph! repo (assoc opts
+                                           :graph-e2ee? graph-e2ee?
+                                           :graph-ready-for-use? graph-ready-for-use?)))
 
 (def-thread-api :thread-api/db-sync-stop-upload
   [repo]

@@ -347,6 +347,7 @@
       :diagnostics/quit-error                nil
       :rtc/editing-users-by-block            {}
       :rtc/loading-graphs?                   nil
+      :rtc/managed-key-capability            nil
       ;; only latest rtc-log stored here, derive a log stream from state when needed.
       :rtc/log                               nil
       :rtc/uploading?                        false

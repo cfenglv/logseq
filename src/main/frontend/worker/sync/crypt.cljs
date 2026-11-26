@@ -1,6 +1,7 @@
 (ns frontend.worker.sync.crypt
   "E2EE helpers for db-sync."
   (:require [clojure.string :as string]
+            [datascript.core :as d]
             [frontend.common.crypt :as crypt]
             [frontend.common.thread-api :refer [def-thread-api]]
             [frontend.worker-common.util :as worker-util]
@@ -15,6 +16,7 @@
             [frontend.worker.sync.util :refer [fail-fast fetch-json coerce-http-request] :as sync-util]))
 
 (defonce ^:private *graph->aes-key (atom {}))
+(defonce ^:private *managed-key-cache (atom nil))
 (defonce ^:private *user-rsa-key-pair-inflight (atom {}))
 (defonce ^:private *ensure-user-rsa-key-pair-inflight (atom {}))
 (defonce ^:private node-default-auth-file "~/logseq/auth.json")
@@ -216,6 +218,39 @@
 
 (defn- get-user-uuid []
   (some-> (sync-util/auth-token) worker-util/parse-jwt :sub))
+
+(defn- key-policy-scope []
+  [(e2ee-base) (get-user-uuid)])
+
+(defn- graph-key-policy [graph-id]
+  (get-in @worker-state/*state [:rtc/graph-key-policies (key-policy-scope) (str graph-id)]))
+
+(defn mark-managed-graph! [graph-id]
+  (swap! worker-state/*state assoc-in
+         [:rtc/graph-key-policies (key-policy-scope) (str graph-id)] :managed))
+
+(defn- managed-key-url [base graph-id]
+  (str base "/e2ee/graphs/" graph-id "/managed-key"))
+
+(defn- <managed-aes-key [graph-id]
+  (let [[base user-id :as scope] (key-policy-scope)
+        cache-id [scope (str graph-id)]
+        cached @*managed-key-cache]
+    (when-not (and (string? base) (string? user-id))
+      (fail-fast :db-sync/managed-key-unavailable {}))
+    (if (= cache-id (:id cached))
+      (p/resolved (:key cached))
+      (-> (p/let [body (fetch-json (managed-key-url base graph-id) {:method "GET"} {})
+                  binary (js/atob (:key body))
+                  _ (when-not (= 32 (count binary))
+                      (fail-fast :db-sync/managed-key-unavailable {}))
+                  key (crypt/<import-aes-key
+                       (js/Uint8Array.from (js/Array.from binary) #(.charCodeAt % 0)))]
+            (when-not (= scope (key-policy-scope))
+              (fail-fast :db-sync/managed-key-unavailable {}))
+            (reset! *managed-key-cache {:id cache-id :key key})
+            key)
+          (p/catch (fn [_] (fail-fast :db-sync/managed-key-unavailable {})))))))
 
 (defn- token->user-uuid
   [token]
@@ -467,8 +502,8 @@
 (defn- <decrypt-private-key
   ([encrypted-private-key-str]
    (<decrypt-private-key encrypted-private-key-str nil))
-  ([encrypted-private-key-str {:keys [ui-password* save-ui-password?]
-                               :or {save-ui-password? true}}]
+  ([encrypted-private-key-str {:keys [ui-password* save-ui-password? prompt?]
+                               :or {save-ui-password? true prompt? true}}]
    (let [<decrypt-with-ui-request
          (fn [encrypted-private-key]
            (p/let [password (or (when (and ui-password* (seq @ui-password*))
@@ -498,7 +533,7 @@
          (<decrypt-with-ui-request encrypted-private-key)
          (-> (<decrypt-in-headless encrypted-private-key)
              (p/catch (fn [headless-error]
-                        (if-not (interactive-runtime?)
+                        (if-not (and prompt? (interactive-runtime?))
                           (p/rejected headless-error)
                           (<decrypt-with-ui-request encrypted-private-key))))))))))
 
@@ -592,8 +627,10 @@
 
 (defn <ensure-graph-aes-key
   [repo graph-id]
-  (if-not (graph-e2ee? repo)
-    (p/resolved nil)
+  (cond
+    (not (graph-e2ee? repo)) (p/resolved nil)
+    (= :managed (graph-key-policy graph-id)) (<managed-aes-key graph-id)
+    :else
     (if-let [cached (get @*graph->aes-key graph-id)]
       (p/resolved cached)
       (let [base (e2ee-base)]
@@ -638,7 +675,7 @@
             (swap! *graph->aes-key assoc graph-id aes-key)
             aes-key))))))
 
-(defn <fetch-graph-aes-key-for-download
+(defn- <fetch-legacy-graph-key-for-download
   [graph-id]
   (let [base (e2ee-base)
         aes-key-k (graph-encrypted-aes-key-idb-key graph-id)]
@@ -677,6 +714,46 @@
                                              :retry-error retry-error})
                                   (throw retry-error))))
                    (throw error))))))))))
+
+(defn <fetch-graph-aes-key-for-download [graph-id]
+  (if (= :managed (graph-key-policy graph-id))
+    (<managed-aes-key graph-id)
+    (<fetch-legacy-graph-key-for-download graph-id)))
+
+(defn- managed-key-sample [db]
+  (some (fn [datom]
+          (let [block (d/entity db (.-e datom))
+                title (:block/title block)]
+            (when (and (:block/uuid block) (nil? (:db/ident block))
+                       (string? title) (< 0 (count title) 1024)
+                       (empty? (:block/_parent block)))
+              (str (:block/uuid block)))))
+        (d/datoms db :aevt :block/parent)))
+
+(defn <adopt-graph-key-if-authorized! [repo graph-id]
+  (when (= :adopt (graph-key-policy graph-id))
+    (let [[base _ :as scope] (key-policy-scope)]
+      (when-let [sample-id (some-> (worker-state/get-datascript-conn repo) deref managed-key-sample)]
+        (-> (p/let [graph-key (or (get @*graph->aes-key graph-id)
+                                 (p/let [pair (<get-user-rsa-key-pair-raw base)
+                                         private-key (when pair
+                                                       (<decrypt-private-key (:encrypted-private-key pair)
+                                                                             {:prompt? false}))
+                                         encrypted-key (when private-key (<fetch-graph-encrypted-aes-key base graph-id))]
+                                   (when encrypted-key
+                                     (crypt/<decrypt-aes-key private-key encrypted-key))))
+                    payload (when graph-key (crypt/<export-aes-key graph-key))]
+              (when (and payload (= scope (key-policy-scope)))
+                (p/let [key (js/btoa (apply str (map #(js/String.fromCharCode %) (array-seq payload))))
+                        response (fetch-json (managed-key-url base graph-id)
+                                             {:method "POST"
+                                              :headers {"content-type" "application/json"}
+                                              :body (js/JSON.stringify #js {:key key :sample-id sample-id})}
+                                             {})]
+                  (when (and (:ok response) (= scope (key-policy-scope)))
+                    (mark-managed-graph! graph-id)
+                    (reset! *managed-key-cache {:id [scope (str graph-id)] :key graph-key})))))
+            (p/catch (fn [_] (log/warn :db-sync/managed-key-adoption-deferred true))))))))
 
 (defn <grant-graph-access!
   [repo graph-id target-email]
