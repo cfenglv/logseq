@@ -2335,30 +2335,32 @@
              @handled-reports)))))
 
 (deftest migration-metadata-reaches-pending-and-remote-apply-test
-  (restoring-worker-state
-   (fn []
-     (let [conn (d/create-conn db-schema/schema)
-           client-db (new-memory-sqlite-db)
-           pending-count-prev @client-op/*repo->pending-local-tx-count]
-       (try
-         (d/transact! conn (sqlite-create-graph/build-db-initial-data "{}"))
-         (d/transact! conn [{:db/ident :logseq.kv/schema-version
-                            :kv/value {:major 65 :minor 33}}])
-         (reset! worker-state/*datascript-conns {test-repo conn})
-         (reset! worker-state/*client-ops-conns {test-repo client-db})
-         (with-redefs [worker-state/*db-sync-client (atom nil)]
-           (let [result (db-migrate/migrate conn)
-                 report (first (:upgrade-result-coll result))]
-             (is (true? (get-in report [:tx-meta :db-migrate?])))
-             (#'db-core/handle-migrate-result-local-txs! test-repo result)
-             (let [pending (first (client-op/get-pending-local-txs test-repo))
-                   remote-meta (#'sync-apply-txs/apply-tx-meta pending)]
-               (is (= :db-migrate (:outliner-op pending)))
-               (is (true? (:db-migrate? remote-meta)))
-               (is (true? (:skip-validate-db? remote-meta))))))
-         (finally
-           (.close client-db)
-           (reset! client-op/*repo->pending-local-tx-count pending-count-prev)))))))
+  (async done
+    (-> (restoring-worker-state
+         (fn []
+           (let [conn (d/create-conn db-schema/schema)
+                 client-db (new-memory-sqlite-db)
+                 pending-count-prev @client-op/*repo->pending-local-tx-count]
+             (d/transact! conn (sqlite-create-graph/build-db-initial-data "{}"))
+             (d/transact! conn [{:db/ident :logseq.kv/schema-version
+                                 :kv/value {:major 65 :minor 33}}])
+             (reset! worker-state/*datascript-conns {test-repo conn})
+             (reset! worker-state/*client-ops-conns {test-repo client-db})
+             (-> (p/with-redefs [worker-state/*db-sync-client (atom nil)]
+                   (p/let [result (db-migrate/migrate conn)
+                           report (first (:upgrade-result-coll result))
+                           _ (is (true? (get-in report [:tx-meta :db-migrate?])))
+                           _ (#'db-core/<handle-migrate-result-local-txs! test-repo result)]
+                     (let [pending (first (client-op/get-pending-local-txs test-repo))
+                           remote-meta (#'sync-apply-txs/apply-tx-meta pending)]
+                       (is (= :db-migrate (:outliner-op pending)))
+                       (is (true? (:db-migrate? remote-meta)))
+                       (is (true? (:skip-validate-db? remote-meta))))))
+                 (p/finally (fn []
+                              (.close client-db)
+                              (reset! client-op/*repo->pending-local-tx-count pending-count-prev)))))))
+        (p/catch (fn [error] (is false (str error))))
+        (p/finally done))))
 
 (deftest journal-title-migration-refreshes-persisted-search-test
   (async done

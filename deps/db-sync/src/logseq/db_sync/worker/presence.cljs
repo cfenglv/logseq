@@ -92,7 +92,7 @@
                                 (if (and (= (:user-id profile) (:user-id current))
                                          (>= (:profile-revision profile) (get current :profile-revision -1)))
                                   (let [updated (merge current fields)]
-                                    (serialize-attachment! ws updated)
+                                    (serialize-attachment! self ws updated)
                                     [ws updated])
                                   [ws current])))
                          users)))

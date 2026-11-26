@@ -1,5 +1,6 @@
 (ns frontend.components.container
-  (:require [clojure.string :as string]
+  (:require [cljs-drag-n-drop.core :as dnd]
+            [clojure.string :as string]
             [dommy.core :as d]
             [frontend.components.block.selection :as block-selection]
             [frontend.components.content :as cp-content]
@@ -81,7 +82,8 @@
            (when margin-less-pages? ;; makes sure full screen pages displaying without scrollbar
              (set! (.. element -scrollTop) 0)))
          (schedule-main-content-focus!)
-         nil))
+         (when element
+           #(dnd/unsubscribe! element :upload-files))))
      [margin-less-pages?])
     [:div#main-container.cp__sidebar-main-layout.flex-1.flex
      {:class (util/classnames [{:is-left-sidebar-open left-sidebar-open?}])}
