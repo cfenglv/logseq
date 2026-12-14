@@ -319,6 +319,7 @@
                      (let [report (d/transact! conn tx-data)
                            commit (render-delta/build
                                    {:graph-id test-graph-id
+                                    :projection-epoch 0
                                     :rev (:max-tx (:db-after report))
                                     :blocks {}
                                     :deleted-block-uuids #{}

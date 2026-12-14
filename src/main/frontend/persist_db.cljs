@@ -463,20 +463,20 @@
 
 (defn <list-db []
   (if (electron-runtime?)
-    (<enqueue-ensure-remote!
-     (fn []
-       (if-let [repo (or @remote-repo (state/get-current-repo))]
-         (-> (p/let [client (<ensure-remote-impl! repo nil)]
-               (protocol/<list-db client))
-             (p/catch (fn [err]
-                        (if (error/graph-absent-error? err)
-                          (do
-                            (log/warn :event :db-worker-list-graph-absent
-                                      :repo repo
-                                      :error err)
-                            [])
-                          (throw err)))))
-         [])))
+    ;; Resolve the active graph in queue order, but let a failed query trigger recovery.
+    (-> (p/let [client (<enqueue-ensure-remote!
+                        (fn []
+                          (when-let [repo (or @remote-repo (state/get-current-repo))]
+                            (<ensure-remote-impl! repo nil))))]
+          (if client (protocol/<list-db client) []))
+        (p/catch (fn [err]
+                   (if (error/graph-absent-error? err)
+                     (do
+                       (log/warn :event :db-worker-list-graph-absent
+                                 :repo (:repo (ex-data err))
+                                 :error err)
+                       [])
+                     (throw err)))))
     (protocol/<list-db (get-impl))))
 
 (defn <unsafe-delete [repo]

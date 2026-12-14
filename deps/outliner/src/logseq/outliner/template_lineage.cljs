@@ -22,8 +22,9 @@
     (mapv (fn [index block]
             (cond-> (assoc (into {} block)
                            :db/id (:db/id block)
-                           :block.temp/template-source-uuid (:block/uuid block)
                            :block.temp/template-root-uuid (:block/uuid template))
+              (some? (:block/title block))
+              (assoc :block.temp/template-source-uuid (:block/uuid block))
               (zero? index)
               (assoc :logseq.property/used-template (:db/id template))))
           (range) blocks)))
