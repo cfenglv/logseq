@@ -2924,6 +2924,34 @@
                            (sync-apply/mark-pending-txs-false! test-repo [tx-id])
                            (done)))))))))))
 
+(deftest stop-allows-same-graph-restart-while-waiting-for-key-test
+  (async done
+    (let [entered (p/deferred)
+          release (p/deferred)
+          attempts (atom 0)]
+      (-> (p/with-redefs [worker-state/*db-sync-client (atom nil)
+                          worker-state/*db-sync-config (atom {:ws-url "wss://sync.example.test/sync/%s"})
+                          worker-state/get-client-ops-conn (constantly true)
+                          client-op/get-local-tx (constantly 0)
+                          client-op/update-graph-uuid (constantly nil)
+                          sync-util/get-graph-id (constantly "graph-1")
+                          db-sync/<resolve-ws-token (constantly nil)
+                          db-sync/auth-token (constantly nil)
+                          sync-crypt/<adopt-graph-key-if-authorized!
+                          (fn [_ _]
+                            (when (= 1 (swap! attempts inc))
+                              (p/resolve! entered true)
+                              release))]
+            (let [first-start (db-sync/start! test-repo)]
+              (p/let [_ entered
+                      _ (db-sync/stop!)
+                      _ (db-sync/start! test-repo)
+                      _ (p/resolve! release true)
+                      _ first-start]
+                (is (= 2 @attempts)))))
+          (p/catch (fn [error] (is false (str error))))
+          (p/finally done)))))
+
 (deftest start-active-client-flushes-pending-local-txs-test
   (async done
          (let [{:keys [conn client-ops-conn child1]} (setup-parent-child)

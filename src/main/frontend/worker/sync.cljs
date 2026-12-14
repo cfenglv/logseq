@@ -495,12 +495,17 @@
                        (handle-private-connect-error! repo client
                                                       (sync-transport/format-ws-url (ws-base-url) (:graph-id client)) error))))))))
 
-(defn stop!
+(defn- stop-current-client!
   []
   (when-let [client @worker-state/*db-sync-client]
     (stop-client! client)
     (reset! worker-state/*db-sync-client nil))
-  (clear-catch-up-pull-timer!)
+  (clear-catch-up-pull-timer!))
+
+(defn stop!
+  []
+  (reset! *start-inflight-target nil)
+  (stop-current-client!)
   (p/resolved nil))
 
 (declare list-remote-graphs!)
@@ -572,70 +577,79 @@
             (js/setInterval catch-up-pull-check!
                             catch-up-pull-check-interval-ms))))
 
+(defn- <start-client!
+  [repo base graph-id]
+  (stop-current-client!)
+  (let [client (ensure-client-state! repo)
+        url (sync-transport/format-ws-url base graph-id)
+        _ (ensure-client-graph-uuid! repo graph-id)
+        navigation-context @worker-state/*user-navigation-context
+        private? (= repo (:repo navigation-context))
+        connected (cond-> (assoc client :graph-id graph-id)
+                    private? (assoc :user-navigation/context (:identity navigation-context)))]
+    (reset! worker-state/*db-sync-client connected)
+    (p/let [active (-> (<connect-attempt! repo connected url)
+                       (p/catch (fn [error]
+                                  (if private?
+                                    (handle-private-connect-error! repo connected url error)
+                                    (throw error)))))]
+      (when (and active (identical? active @worker-state/*db-sync-client))
+        (when (or (not private?)
+                  (and (navigation-sync/active-client? connected) (:ws active)))
+          (ensure-catch-up-pull-timer!))
+        (when-not private? (defer-repair-resume! repo)))
+      nil)))
+
 (defn start!
   [repo]
   (let [base (ws-base-url)
         graph-id (sync-util/get-graph-id repo)
-        start-target [repo graph-id]
-        inflight-target @*start-inflight-target
-        current @worker-state/*db-sync-client]
-    (if-not (and (string? base) (seq base))
+        start-target [repo graph-id]]
+    (cond
+      (not (and (string? base) (seq base)))
       (do
         (log/info :db-sync/start-skipped {:repo repo :graph-id graph-id :base base})
         (p/resolved nil))
-      (p/let [graph-id (<resolve-start-graph-id repo)]
-        (cond
-          (not (seq graph-id))
-          (do
-            (log/info :db-sync/start-skipped {:repo repo :graph-id graph-id :base base})
-            (p/resolved nil))
 
-          (not (client-op-ready? repo))
-          (do
-            (log/info :db-sync/start-skipped {:repo repo :graph-id graph-id :base base :reason :client-op-not-ready})
-            (p/resolved nil))
+      (= start-target @*start-inflight-target)
+      (p/resolved nil)
 
-          (= start-target inflight-target)
-          (p/resolved nil)
+      :else
+      (do
+        ;; Equal targets coalesce. Only this attempt may start or clear itself after a stop.
+        (reset! *start-inflight-target start-target)
+        (->
+         (p/let [graph-id (<resolve-start-graph-id repo)]
+           (let [current @worker-state/*db-sync-client]
+             (cond
+               (not (identical? start-target @*start-inflight-target))
+               nil
 
-          (active-client-for? current repo graph-id)
-          (do
-            (broadcast-rtc-state! current)
-            (sync-apply/enqueue-flush-pending! repo current)
-            (when (catch-up-pull-due? repo current)
-              (sync-handle-message/request-pull!
-               current (client-op/get-local-tx repo)))
-            (p/resolved nil))
+               (not (seq graph-id))
+               (do
+                 (log/info :db-sync/start-skipped {:repo repo :graph-id graph-id :base base})
+                 (p/resolved nil))
 
-          :else
-          (do
-            (reset! *start-inflight-target start-target)
-            (->
-             (p/do!
-              (stop!)
-              (p/let [client (ensure-client-state! repo)
-                      url (sync-transport/format-ws-url base graph-id)
-                      _ (ensure-client-graph-uuid! repo graph-id)
-                      navigation-context @worker-state/*user-navigation-context
-                      private? (= repo (:repo navigation-context))
-                      connected (cond-> (assoc client :graph-id graph-id)
-                                  private? (assoc :user-navigation/context (:identity navigation-context)))
-                      _ (reset! worker-state/*db-sync-client connected)
-                      active (-> (<connect-attempt! repo connected url)
-                                 (p/catch (fn [error]
-                                            (if private?
-                                              (handle-private-connect-error! repo connected url error)
-                                              (throw error)))))]
-                (when (and active (identical? active @worker-state/*db-sync-client))
-                  (when (or (not private?)
-                            (and (navigation-sync/active-client? connected) (:ws active)))
-                    (ensure-catch-up-pull-timer!))
-                  (when-not private? (defer-repair-resume! repo)))
-                nil))
-             (p/finally
-               (fn []
-                 (when (= start-target @*start-inflight-target)
-                   (reset! *start-inflight-target nil)))))))))))
+               (not (client-op-ready? repo))
+               (do
+                 (log/info :db-sync/start-skipped {:repo repo :graph-id graph-id :base base :reason :client-op-not-ready})
+                 (p/resolved nil))
+
+               (active-client-for? current repo graph-id)
+               (do
+                 (broadcast-rtc-state! current)
+                 (sync-apply/enqueue-flush-pending! repo current)
+                 (when (catch-up-pull-due? repo current)
+                   (sync-handle-message/request-pull!
+                    current (client-op/get-local-tx repo)))
+                 (p/resolved nil))
+
+               :else
+               (<start-client! repo base graph-id))))
+         (p/finally
+          (fn []
+            (when (identical? start-target @*start-inflight-target)
+              (reset! *start-inflight-target nil)))))))))
 
 (defn enqueue-local-tx!
   [repo tx-report]
