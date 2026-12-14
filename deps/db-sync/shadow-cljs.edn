@@ -9,6 +9,7 @@
                                :warnings {:fn-deprecated false
                                           :redef false}}
             :modules {:main {:exports {default logseq.db-sync.worker/worker
+                                       flushChatRevocations logseq.db-sync.worker.handler.chat/<flush-pending!
                                        SyncDO logseq.db-sync.worker/SyncDO}}}
             :js-options {:js-provider :import}
             :closure-defines {shadow.cljs.devtools.client.env/enabled false

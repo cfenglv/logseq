@@ -15,6 +15,7 @@
             [logseq.db-sync.platform.core :as platform]
             [logseq.db-sync.platform.node :as platform-node]
             [logseq.db-sync.worker.auth :as auth]
+            [logseq.db-sync.worker.handler.chat :as chat]
             [logseq.db-sync.worker.handler.sync :as sync-handler]
             [logseq.db-sync.worker.handler.ws :as ws-handler]
             [logseq.db-sync.worker.http :as worker-http]
@@ -142,6 +143,17 @@
 (defn- unlimited-limiter []
   #js {:limit (fn [_opts] (p/resolved #js {:success true}))})
 
+(defn- start-chat-cleanup! [env]
+  (when (seq (aget env "DB_SYNC_CHAT_GRAPHS"))
+    (let [busy? (atom false)]
+      (js/setInterval
+       (fn []
+         (when (compare-and-set! busy? false true)
+           (-> (chat/<flush-pending! env)
+               (p/catch (fn [_] (log/warn :db-sync/chat-cleanup-failed {})))
+               (p/finally (fn [& _] (reset! busy? false))))))
+       60000))))
+
 (defn start!
   [overrides]
   (let [cfg (config/normalize-config overrides)
@@ -205,7 +217,8 @@
                      (.listen server (:port cfg) (fn [] (resolve nil))))))
               address (.address server)
               port (if (number? address) address (.-port address))
-              base-url (or (:base-url cfg) (str "http://localhost:" port))]
+              base-url (or (:base-url cfg) (str "http://localhost:" port))
+              chat-cleanup (start-chat-cleanup! env)]
         {:server server
          :wss wss
          :env env
@@ -213,6 +226,7 @@
          :port port
          :base-url base-url
          :stop! (fn []
+                  (when chat-cleanup (js/clearInterval chat-cleanup))
                   (graph/close-graphs! registry)
                   (when-let [close (.-close index-db)]
                     (close))

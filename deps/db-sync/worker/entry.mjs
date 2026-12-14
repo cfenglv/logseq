@@ -19,7 +19,7 @@ import { openAiAppsChallengeResponse } from "./openai_app_challenge.mjs";
 import { registerSemanticApiTools } from "./semantic_api_tools.mjs";
 import { semanticRequestBody, semanticRequestUrl } from "./semantic_request.mjs";
 import apiDocsHtml from "./dist/api-docs.generated.mjs";
-import worker, { SyncDO } from "./dist/worker/main.js";
+import worker, { SyncDO, flushChatRevocations } from "./dist/worker/main.js";
 
 function protectedResourceMetadata(request, env) {
   const url = new URL(request.url);
@@ -192,6 +192,7 @@ async function handleMcp(request, env, ctx) {
 export default {
   scheduled(_controller, env, ctx) {
     ctx.waitUntil(processDiscussionPush(env));
+    if (env.DB_SYNC_CHAT_GRAPHS) ctx.waitUntil(flushChatRevocations(env));
   },
   async fetch(request, env, ctx) {
     const path = new URL(request.url).pathname;

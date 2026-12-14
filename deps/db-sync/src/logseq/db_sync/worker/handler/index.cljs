@@ -443,6 +443,9 @@
             (nil? route)
             (http/not-found)
 
+            (= :chat/relay-access (:handler route))
+            (chat/<relay-access db env (get-in route [:path-params :graph-id]) request)
+
             (= :admin-graphs/delete (:handler route))
             (if (admin-token-valid? request env)
               (handle {:db db

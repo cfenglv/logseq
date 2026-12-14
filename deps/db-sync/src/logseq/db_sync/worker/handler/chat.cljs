@@ -12,7 +12,7 @@
 (defn- tag [proof name]
   (some #(when (= name (aget % 0)) (aget % 1)) (aget proof "tags")))
 
-(defn- valid-proof? [proof url user-id]
+(defn- valid-proof? [proof url]
   (try
     (let [ts (aget proof "created_at")]
       (and (= 27235 (aget proof "kind"))
@@ -21,7 +21,6 @@
            (<= (js/Math.abs (- (/ (js/Date.now) 1000) ts)) 60)
            (= url (tag proof "u"))
            (= "POST" (tag proof "method"))
-           (= user-id (tag proof "account"))
            (seq (tag proof "nonce"))
            (nostr/verifyEvent proof)))
     (catch :default _ false)))
@@ -30,12 +29,16 @@
   (nostr/finalizeEvent #js {:kind kind :tags (clj->js tags) :content ""
                             :created_at (js/Math.floor (/ (js/Date.now) 1000))} key))
 
+(defn- <payload-hash [body]
+  (p/let [hash (.digest js/crypto.subtle "SHA-256" (.encode (js/TextEncoder.) body))]
+    (crypt/byteArrayToHex (js/Uint8Array. hash))))
+
 (defn- <post [graph key path value]
   (p/let [url (str (aget graph "origin") path)
           body (js/JSON.stringify value)
-          hash (.digest js/crypto.subtle "SHA-256" (.encode (js/TextEncoder.) body))
+          hash (<payload-hash body)
           proof (sign key 27235 [["u" url] ["method" "POST"] ["nonce" (js/crypto.randomUUID)]
-                                 ["payload" (crypt/byteArrayToHex (js/Uint8Array. hash))]])
+                                 ["payload" hash]])
           resp (js/fetch url #js {:method "POST" :body body :redirect "error"
                                   :signal (js/AbortSignal.timeout 5000)
                                   :headers #js {"Authorization" (str "Nostr " (js/btoa (js/JSON.stringify proof)))
@@ -56,6 +59,31 @@
 
 (defn configured? [env graph-id]
   (some? (aget (graphs env) graph-id)))
+
+(defn <relay-access
+  "A signed Relay batch may only intersect its own recipients with live graph membership."
+  [db env graph-id ^js request]
+  (let [graph (aget (graphs env) graph-id)
+        auth (.get (.-headers request) "authorization")
+        proof (when (and graph auth (.startsWith auth "Nostr "))
+                (try (js/JSON.parse (js/atob (.slice auth 6))) (catch :default _ nil)))]
+    (if-not (and proof (= (aget graph "author") (aget proof "pubkey"))
+                 (valid-proof? proof (.-url request)))
+      (http/forbidden)
+      (p/let [body (.text request)
+              hash (<payload-hash body)
+              batch (when (= hash (tag proof "payload"))
+                      (try (js/JSON.parse body) (catch :default _ nil)))
+              keys (some-> batch (aget "pubkeys"))]
+        (if-not (and (array? keys) (string? (aget batch "community"))
+                     (= (aget graph "communityId") (aget batch "community")))
+          (http/forbidden)
+          (p/let [rows (common/<d1-all db {:session "first-primary"}
+                                       (str "select i.pubkey from chat_identities i "
+                                            "join graph_members m on m.user_id=i.user_id "
+                                            "where m.graph_id=? and i.pubkey in (select value from json_each(?))")
+                                       graph-id (js/JSON.stringify keys))]
+            (http/json-response nil (mapv #(aget % "pubkey") (common/get-sql-rows rows)))))))))
 
 (defn- <member? [db graph-id user-id]
   (p/let [rows (common/<d1-all db {:session "first-primary"}
@@ -87,6 +115,13 @@
         (p/then (constantly false))
         (p/catch (constantly true)))))
 
+(defn <flush-pending! [env]
+  (p/let [db (aget env "DB")
+          rows (common/<d1-all db {:session "first-primary"}
+                               "select distinct graph_id from chat_revocations")]
+    (p/all (mapv #(<flush-revocations! db env (aget % "graph_id"))
+                 (common/get-sql-rows rows)))))
+
 (defn- <grant-member! [db env graph-id graph user-id pubkey]
   (p/let [granted? (-> (<sync-key! env graph pubkey true)
                        (p/then (constantly true))
@@ -104,7 +139,7 @@
 
 (defn <bind! [db env user-id ^js request]
   (p/let [proof (p/catch (common/read-json request) (constantly nil))]
-    (if-not (valid-proof? proof (.-url request) user-id)
+    (if-not (and (valid-proof? proof (.-url request)) (= user-id (tag proof "account")))
       (http/forbidden)
       (let [pubkey (aget proof "pubkey")
             graph-id (tag proof "graph")
