@@ -1,6 +1,7 @@
 (ns frontend.components.literature
   (:require [clojure.string :as string]
             [frontend.components.select :as components-select]
+            [frontend.components.buzz-workspace :as workspace]
             [frontend.context.i18n :as i18n :refer [t]]
             [frontend.db.subs :as db-subs]
             [frontend.db.hooks :as db-hooks]
@@ -2072,6 +2073,11 @@
          {:data-literature-action "compare-pdfs"
           :on-click #(open-pdf-comparison! repo paper-uuid *trigger)}
          (t :literature.pdf-merge/entry-action)))
+      (when (workspace/workspace-ui?)
+        (shui/dropdown-menu-item
+         {:data-literature-action "add-to-chat"
+          :on-click #(workspace/add-graph-source! repo paper-uuid "paper")}
+         (t :workspace.agent/add-source)))
       (when (util/electron?)
         (shui/dropdown-menu-item
          {:data-literature-action "complete-doi"

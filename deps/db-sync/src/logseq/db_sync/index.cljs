@@ -184,6 +184,9 @@
                         "avatar_png_base64 TEXT,"
                         "profile_revision INTEGER NOT NULL DEFAULT 0"
                         ");"))
+   (common/<d1-run db "create table if not exists chat_identities (user_id TEXT primary key not null, pubkey TEXT not null unique)")
+   (common/<d1-run db (str "create table if not exists chat_revocations (id integer primary key autoincrement, "
+                           "graph_id text not null, user_id text not null, unique (graph_id, user_id))"))
    (<ensure-user-created-at-column! db)
    (<ensure-user-profile-columns! db)
    (common/<d1-run db
@@ -569,6 +572,11 @@
                     (common/now-ms)
                     graph-id)))
 
+(defn <chat-revocation-pending? [db graph-id]
+  (p/let [rows (common/<d1-all db {:session "first-primary"}
+                                "select 1 from chat_revocations where graph_id=? limit 1" graph-id)]
+    (boolean (seq (common/get-sql-rows rows)))))
+
 (defn <graph-delete-metadata! [db graph-id]
   (p/do!
    (common/<d1-run db "delete from personal_access_tokens where graph_id = ?" graph-id)
@@ -823,11 +831,15 @@
                   graph-id
                   user-id))
 
-(defn <graph-member-delete! [db graph-id user-id]
-  (common/<d1-run db
-                  "delete from graph_members where graph_id = ? and user_id = ?"
-                  graph-id
-                  user-id))
+(defn <graph-member-delete! [db graph-id user-id & [chat?]]
+  (let [remove-member ["delete from graph_members where graph_id = ? and user_id = ?" graph-id user-id]]
+    (if chat?
+      (common/<d1-batch!
+       db [[(str "insert or replace into chat_revocations(graph_id,user_id) "
+                 "select m.graph_id,m.user_id from graph_members m join chat_identities i on i.user_id=m.user_id "
+                 "where m.graph_id=? and m.user_id=?") graph-id user-id]
+           remove-member])
+      (apply common/<d1-run db remove-member))))
 
 (defn <graph-member-role [db graph-id user-id]
   (when (and (string? graph-id) (string? user-id))

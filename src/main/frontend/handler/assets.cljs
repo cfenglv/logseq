@@ -389,6 +389,16 @@
                                (db-asset/<get-file-array-buffer-checksum (->uint8 local-bytes))))]
       (= checksum local-checksum))))
 
+(defn- download-message [code file]
+  (case code
+    :asset-download-not-found (t :asset/download-not-found file)
+    :asset-download-temporary (t :asset/download-error file)
+    :asset-download-auth-failed (t :asset/download-auth-error file)
+    nil))
+
+(defn download-notification-id [repo asset-uuid]
+  (when asset-uuid (str "asset-download:" repo "/" asset-uuid)))
+
 (defn <ensure-asset-file-content!
   "Checks one local asset and restores its registered bytes when available."
   [repo asset-block]
@@ -411,6 +421,10 @@
                                    (matches?))
                                  (p/catch (fn [error]
                                             (log/error :db-sync/request-asset-download-failed error)
+                                            (when-let [message (download-message (:code (ex-data error))
+                                                                                (or (:block/title asset-block) file-rpath))]
+                                              (throw (doto (js/Error. message)
+                                                       (aset "name" "AssetDownloadError"))))
                                             false))))]
             (when-not restored?
               (throw (doto (js/Error. file-rpath)
@@ -570,8 +584,7 @@
                                                (str (:block/uuid asset-block) "."
                                                     (:logseq.property.asset/type asset-block)))]
                  (notification/show!
-                  (if (= :asset-download-auth-failed (:code (ex-data error)))
-                    (t :asset/download-auth-error file-path)
-                    (t :asset/download-error file-path))
-                  :error))))))
+                  (or (download-message (:code (ex-data error)) file-path)
+                      (t :asset/download-error file-path))
+                  :error false (download-notification-id repo (:block/uuid asset-block))))))))
       true)))

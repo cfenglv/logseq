@@ -3,7 +3,8 @@
   (:require [frontend.common.thread-api :refer [def-thread-api]]
             [frontend.worker.state :as worker-state]
             [logseq.api.db-based.tools :as api-tools]
-            [logseq.cli.common.db-worker :as cli-db-worker]))
+            [logseq.cli.common.db-worker :as cli-db-worker]
+            [logseq.db.sqlite.export :as sqlite-export]))
 
 (def-thread-api :thread-api/cli-list-properties
   [repo options]
@@ -51,6 +52,11 @@
     (api-tools/list-pages @conn options)))
 
 (def-thread-api :thread-api/api-build-upsert-nodes-edn
-  [repo ops]
-  (let [conn (worker-state/get-datascript-conn repo)]
-    (api-tools/build-upsert-nodes-edn @conn ops)))
+  [repo ops & [dry-run?]]
+  (let [db @(worker-state/get-datascript-conn repo)
+        edn-data (api-tools/build-upsert-nodes-edn db ops)]
+    (if dry-run?
+      (let [txs (sqlite-export/build-import edn-data db {})
+            {:keys [error]} (sqlite-export/validate-import-txs txs db {:validate-scope :tx})]
+        (when error (throw (ex-info error {}))))
+      edn-data)))

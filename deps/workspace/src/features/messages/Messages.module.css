@@ -1,0 +1,4086 @@
+@reference "../../shared/styles/globals.css";
+
+/* Reusable conversation components; plugins own placement and surrounding layout. */
+.thread {
+  position: relative;
+  container-type: inline-size;
+  container-name: messages;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-panel);
+}
+.embeddedThread {
+  flex: 1;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.feed {
+  --message-hover-inset: var(--space-panel-inset);
+  --timeline-measure: var(--buzz-message-width, 52rem);
+
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  padding: 0 var(--space-panel-inset);
+  /* Keep fractional last rows reachable despite integer scroll extents. */
+  --history-bottom-inset: var(--space-half);
+  padding-bottom: var(--history-bottom-inset);
+  /* The vendored Virtua patch (interruptMomentum in patches/virtua@0.53.5.patch)
+     flips this scroller to overflow-y: hidden !important on every nonzero size
+     correction on Mac WebKit. With classic, space-taking scrollbars that frame
+     removes the scrollbar, widens the content box, re-wraps rows above the
+     viewport, and their new heights feed the next correction. A stable gutter
+     keeps the inline size constant across the toggle. It reserves the thin
+     width because Chromium 121+ and WebKit from Safari 18.2 honour the standard
+     scrollbar-width/scrollbar-color (set here and by the global * rule in
+     shared/design-system/styles/scrollbars.css) and then ignore
+     ::-webkit-scrollbar, which is why .feed carries no such rules. */
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+/* Narrow conversations keep the shared compact inset beside the app dock. */
+@container messages (max-width: 30rem) {
+  .feed {
+    --message-hover-inset: var(--space-4);
+    padding-inline: var(--space-4);
+  }
+}
+
+.threadHistory::-webkit-scrollbar {
+  width: 8px;
+}
+.threadHistory::-webkit-scrollbar-track {
+  background: transparent;
+}
+.threadHistory::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--scrollbar-thumb-quiet);
+  background-clip: padding-box;
+}
+/* Keep the final message clear of floating typing/activity indicators and
+   the join preview lane. The spacer scrolls away with history instead of
+   shortening its viewport. Threads end with it too, not bottom padding: WebKit
+   drops block-end padding from the scroll range for one layout when a covered
+   workspace tab is shown again (content-visibility), which pulls a thread read
+   at its end up by it. */
+.timelineEnd {
+  height: calc(var(--space-8) + var(--channel-preview-inset, 0px));
+}
+/* The floating typing label is a 24px pill 2px above the composer; with the
+   history inset and a row's end padding, this still clears it. */
+:where(html[data-message-density="compact"]) .timelineEnd {
+  height: calc(var(--space-6) + var(--channel-preview-inset, 0px));
+}
+.feed ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+/* Center the list itself so coordination and membership rows share the measure. */
+.feed > ol {
+  width: min(100%, var(--timeline-measure));
+  margin-inline: auto;
+}
+.edge {
+  width: min(100%, var(--timeline-measure));
+  margin-inline: auto;
+  /* ChannelTimeline measures this region for Virtua's pixel startMargin. */
+  min-height: var(--space-4);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  color: var(--text-subtle);
+  gap: var(--space-2);
+}
+.edge[data-intro] {
+  flex-direction: column;
+  align-items: stretch;
+}
+.edge[data-history-space] {
+  min-height: calc(var(--size-control) + var(--space-4));
+}
+.feed[data-chat-presentation] .edge:not([data-history-space]) {
+  min-height: var(--space-1);
+}
+.day {
+  width: min(100%, var(--timeline-measure));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+  color: var(--text-subtle);
+  @apply text-caption;
+  margin: var(--space-5) auto;
+}
+/* Compact density tightens vertical rhythm only; Interface size owns text.
+   :where() keeps each override at its default's specificity, so the layout
+   and stacking rules that follow it still apply. */
+:where(html[data-message-density="compact"]) .day {
+  margin-block: var(--space-3);
+}
+.day::before,
+.day::after {
+  content: "";
+  height: 0.5px;
+  min-width: 0;
+  flex: 1;
+  background: var(--border-standard);
+}
+/* A notice under its day reads as that day's caption, not a new section. */
+[data-membership-row] > .day {
+  margin-block-end: 0;
+}
+.feed[data-chat-presentation] ol > li:first-child .day {
+  margin-block-start: var(--space-2);
+}
+.dayLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.message {
+  --message-side-space: calc(var(--size-control-sm) + var(--space-2));
+  width: min(100%, var(--timeline-measure));
+  margin-inline: auto;
+  position: relative;
+  container: message-row / inline-size;
+  display: flex;
+  gap: var(--space-3);
+  /* Match continuation bottom padding so regrouping preserves reading anchors. */
+  padding: calc(var(--space-3) + var(--space-half)) 0 var(--space-half);
+}
+:where(html[data-message-density="compact"]) .message {
+  isolation: isolate;
+  gap: var(--space-5);
+  /* Keep the 12px group rhythm centered around each message. */
+  padding-block: calc(var(--space-1) + var(--space-half));
+}
+.message[data-layout="thread"],
+.message[data-layout="continuation"] {
+  gap: var(--space-2);
+}
+.message[data-viewer-message] {
+  flex-direction: row-reverse;
+}
+.message[data-layout="continuation"] {
+  padding-block: var(--space-half);
+}
+/* Timeline continuations keep the full-size avatar column's text alignment. */
+.feed .message[data-layout="continuation"] {
+  gap: var(--space-3);
+}
+:where(html[data-message-density="compact"])
+  .message:is([data-layout="thread"], [data-layout="continuation"]) {
+  gap: var(--space-5);
+  padding-block: calc(var(--space-1) + var(--space-half));
+}
+:where(html[data-message-density="compact"])
+  .feed
+  .message[data-layout="continuation"] {
+  gap: var(--space-5);
+}
+.nestedAvatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--size-control-sm);
+  height: var(--size-control-sm);
+}
+.messageGutter {
+  flex: 0 0 var(--size-control-sm);
+}
+.messageBody {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+/* Long bubbles stop 32px before the opposite avatar's visible inner edge.
+   Avatars sit space-1 from their body, including the wider timeline gutter. */
+.message:has(> .messageGutter) > .messageBody {
+  /* The rem-based clearance grows with enlarged text; keep a readable floor. */
+  max-width: max(
+    60%,
+    calc(100% - 2 * var(--message-side-space) + var(--space-1) - var(--space-8))
+  );
+}
+.message[data-viewer-message] > .messageBody {
+  flex: 0 1 auto;
+  width: fit-content;
+  margin-inline-start: auto;
+  text-align: start;
+}
+.byline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-body-sm);
+  line-height: var(--text-body-sm--line-height);
+  letter-spacing: var(--text-body-sm--letter-spacing);
+}
+.byline time {
+  color: var(--text-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+.authorWithStatus {
+  --user-status-emoji-size: var(--text-body-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.author {
+  font-weight: var(--type-weight-medium);
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+/* The name opens a profile but stays the byline's text at rest; the link
+   shows only under a fine pointer or keyboard focus. */
+.authorLink {
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .authorLink:hover {
+    color: var(--text-link);
+    text-decoration: underline;
+  }
+}
+html[data-keyboard-navigation] .authorLink:focus-visible {
+  color: var(--text-link);
+  text-decoration: underline;
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+.authorAgentIcon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-inline-end: var(--space-1);
+  vertical-align: -0.125em;
+}
+.authorOwner {
+  color: var(--text-subtle);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.text {
+  composes: document message from "../markdown/Markdown.module.css";
+  white-space: pre-wrap;
+}
+.codeBlock {
+  composes: codeFrame from "../markdown/Markdown.module.css";
+}
+.codeActions {
+  composes: codeActions from "../markdown/Markdown.module.css";
+}
+.imageAlt {
+  composes: imageAlt from "../markdown/Markdown.module.css";
+}
+.text[data-single-emoji] {
+  --inline-emoji-size: var(--size-emoji-display);
+  min-height: var(--size-emoji-line);
+  margin-top: var(--space-1);
+  font-size: var(--size-emoji-display);
+  line-height: var(--size-emoji-line);
+}
+.reactions {
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-1h) 0 0;
+}
+.reactions[data-populated],
+.reactionFallback {
+  position: relative;
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
+}
+.reactions[data-populated] {
+  padding: var(--space-half);
+}
+:where(html[data-message-density="compact"]) .reactions[data-populated] {
+  padding: var(--space-1) var(--space-half);
+}
+.reactions:empty {
+  margin-top: 0;
+}
+.reactionFallback > span:not([role]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-half);
+  min-width: var(--size-control-sm);
+  padding-inline: var(--space-2);
+  height: calc(var(--size-control-sm) - var(--space-1));
+  font-size: var(--text-caption);
+  --inline-emoji-size: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reactionItem {
+  display: inline-flex;
+  max-width: 100%;
+}
+.reactionItem,
+.inlineReactionTool,
+.reactionFallback > span:not([role]) {
+  border-radius: var(--radius-capsule);
+  background: var(--reaction-surface, var(--affordance-reaction));
+}
+/* Your reactions take the other bubble's fill: yours on a received message,
+   the received one inside your bubble. */
+.reactionItem[data-mine] {
+  background: var(--reaction-self-surface, var(--affordance-reaction-self));
+}
+/* Forced colors replace the tint, so a system-color ring keeps it marked. */
+@media (forced-colors: active) {
+  .reactionItem[data-mine] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+.reactionGlyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: var(--size-control-sm);
+  pointer-events: none;
+}
+.reactionGlyph[data-grouped] {
+  max-width: none;
+  gap: var(--space-1);
+}
+.reactionCount {
+  @apply text-caption;
+  font-variant-numeric: tabular-nums;
+}
+.reactionItem [data-reaction] {
+  color: var(--reaction-ink, var(--text-standard));
+}
+.reactionItem[data-mine] [data-reaction] {
+  color: var(--reaction-self-ink, var(--text-reaction-self));
+}
+@media (hover: hover) and (pointer: fine) and (
+    prefers-reduced-motion: no-preference
+  ) {
+  .reactionGlyph > :not(.reactionCount) {
+    transform-origin: center;
+    transition: transform var(--duration-settle) var(--easing-settle);
+  }
+  html:not([data-keyboard-navigation])
+    .reactionItem
+    button:enabled:not([aria-disabled="true"]):hover
+    .reactionGlyph
+    > :not(.reactionCount) {
+    transform: translateY(calc(-1 * var(--space-half)))
+      rotate(clamp(-8deg, var(--reaction-tilt, -6deg), 8deg)) scale(1.5);
+    transition-duration: var(--duration-state);
+    transition-timing-function: var(--easing-enter);
+  }
+  html:not([data-keyboard-navigation])
+    .reactionItem
+    button:enabled:not([aria-disabled="true"]):hover:active
+    .reactionGlyph
+    > :not(.reactionCount) {
+    transform: scale(0.96);
+    transition-duration: var(--duration-fast);
+  }
+}
+/* Read-only and busy pills reject clicks but still preview who reacted. */
+.reactionItem button[aria-disabled="true"] {
+  cursor: default;
+}
+.reactionNativeEmoji {
+  display: inline-block;
+  min-width: 0.75rem;
+  max-width: var(--compact-control-size, var(--size-control-sm));
+  font-size: var(--text-caption);
+  line-height: 1;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Color emoji can paint beyond their font-size line box. Keep that ink clear
+   of truncation while retaining bounded labels for long reaction content. */
+.reactionGlyph .reactionNativeEmoji {
+  padding: var(--space-half);
+}
+.reactionCustomEmoji {
+  display: block;
+  width: 0.75rem;
+  height: 0.75rem;
+  object-fit: contain;
+}
+/* A shortcode without usable artwork shows this neutral glyph, never its text. */
+.reactionPlaceholder {
+  display: block;
+  width: 0.75rem;
+  height: 0.75rem;
+}
+/* Paint 12px artwork at 14px (10.5pt), keeping the capsule's layout box. */
+.reactionGlyph [data-reaction-artwork],
+.reactionGlyph .reactionCustomEmoji,
+.reactionGlyph .reactionPlaceholder {
+  scale: calc(7 / 6);
+}
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+.reactionPreviewContent {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  justify-items: center;
+  gap: var(--space-1);
+  max-width: 28rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.reactionPreview.reactionPreview {
+  /* Spend available height on the names scrollport, keeping emoji and label visible. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-width: min(30rem, 85vw, var(--available-width, 100vw));
+}
+.reactionPreviewEmoji {
+  --reaction-preview-size: calc(var(--space-6) * 2);
+  display: grid;
+  place-items: center;
+  margin-bottom: var(--space-1);
+}
+.reactionPreviewEmoji .reactionNativeEmoji {
+  max-width: 100%;
+  padding: var(--space-1);
+  font-size: var(--reaction-preview-size);
+  /* Color glyph ink extends beyond its em square, especially on macOS. */
+  line-height: 1.25;
+}
+.reactionPreviewEmoji .reactionCustomEmoji,
+.reactionPreviewEmoji .reactionPlaceholder {
+  width: calc(var(--space-6) * 2);
+  height: calc(var(--space-6) * 2);
+}
+.reactionPreviewName {
+  @apply text-caption text-tertiary;
+}
+.reactionPreviewNames {
+  @apply text-caption text-standard;
+  min-height: 0;
+  max-width: 100%;
+  max-height: min(20rem, 40vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reactionPreview.reactionPreview {
+    transition: none;
+  }
+  .reactionPreview.reactionPreview[data-starting-style],
+  .reactionPreview.reactionPreview[data-ending-style] {
+    transform: none;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (
+    prefers-reduced-motion: no-preference
+  ) {
+  html:not([data-keyboard-navigation]) .reactionPreviewEmoji {
+    transform-origin: center bottom;
+    transition:
+      transform var(--duration-state) var(--easing-enter),
+      opacity var(--duration-state) var(--easing-enter);
+  }
+  html:not([data-keyboard-navigation])
+    .reactionPreview[data-starting-style]
+    .reactionPreviewEmoji {
+    opacity: 0;
+    transform: translateY(6%) scale(0.9)
+      rotate(var(--reaction-preview-tilt, 0deg));
+  }
+  .reactionPreviewSlideLeft,
+  .reactionPreviewSlideRight {
+    transition-duration: 160ms;
+  }
+  .reactionPreviewSlideLeft.reactionPreviewSlideLeft[data-starting-style] {
+    transform: translateX(12px) scale(0.98);
+  }
+  .reactionPreviewSlideRight.reactionPreviewSlideRight[data-starting-style] {
+    transform: translateX(-12px) scale(0.98);
+  }
+  .reactionPreviewSlideLeft[data-ending-style],
+  .reactionPreviewSlideRight[data-ending-style] {
+    transition-duration: 0ms;
+  }
+}
+.inlineReactionTool {
+  /* Keep the add control stable while neighboring emoji animate. */
+  transform: translateZ(0);
+  transform-style: preserve-3d;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-capsule);
+}
+.inlineReactionTool:empty {
+  display: none;
+}
+/* Give the icon a stable backing layer across neighboring hover animations. */
+.inlineReactionTool svg {
+  transform: translateZ(0);
+  opacity: 0.65;
+}
+.inlineReactionTool [data-icon-variant] {
+  border: 1px solid transparent;
+  border-radius: var(--radius-capsule);
+  background: transparent;
+  color: var(--reaction-ink, var(--text-secondary));
+}
+.inlineReactionTool
+  [data-icon-variant]:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  /* Reinforce the capsule on hover, keyboard focus, and while picking. */
+  background: var(--reaction-surface, var(--affordance-reaction));
+  color: var(--reaction-ink, var(--text-standard));
+}
+.attachment {
+  display: inline-block;
+  padding: var(--space-1h) var(--space-2);
+  margin: var(--space-1h) var(--space-1) 0 0;
+  border: 1px solid var(--border-standard);
+  border-radius: var(--radius-row);
+  color: var(--text-standard);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+.attachmentImage {
+  --media-preview-radius: 16px;
+  isolation: isolate;
+  cursor: zoom-in;
+  /* Reserve geometry even across virtualizer remounts and failed/lazy loads.
+     imeta dimensions override this bounded fallback without waiting for decode. */
+  position: relative;
+  display: block;
+  width: 360px;
+  max-width: 100%;
+  min-width: 1px;
+  min-height: 1px;
+  aspect-ratio: 360 / 320;
+  margin-block: var(--space-1);
+  scroll-margin-block: var(--space-1);
+  border-radius: var(--media-preview-radius);
+}
+/* Clip the pixels, not the focusable link's outside keyboard outline. */
+.attachmentImagePixels,
+.mediaPreviewPixels {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.attachmentImagePixels,
+.mediaPreviewPixels,
+.attachmentImage.mediaPlaceholder {
+  overflow: hidden;
+  border-radius: inherit;
+  clip-path: var(--media-corner-clip, none);
+  background: var(--surface-inset);
+}
+.attachmentImage[data-image-ready] .attachmentImagePixels {
+  background: transparent;
+}
+.attachmentImage.mediaPlaceholder {
+  border-radius: var(--media-preview-radius);
+  background: var(--surface-inset);
+}
+.attachmentImage canvas,
+.attachmentImage video,
+.attachmentImage img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.attachmentImage img {
+  object-fit: contain;
+}
+.attachmentImage video {
+  object-fit: contain;
+}
+/* The scale hides the blur's faded edge. */
+.attachmentImage img[data-thumbnail] {
+  filter: blur(12px);
+  transform: scale(1.1);
+}
+.mediaGridBadge {
+  position: absolute;
+  inset-inline-start: var(--space-2);
+  inset-block-end: var(--space-2);
+  display: grid;
+  place-items: center;
+  padding: var(--space-1);
+  border-radius: var(--radius-control);
+  color: var(--text-on-media);
+  background: var(--bg-media-glass);
+  pointer-events: none;
+}
+.attachmentImageUnavailable {
+  @apply text-caption;
+  display: grid;
+  place-items: center;
+  padding: var(--space-1);
+  cursor: auto;
+  color: var(--text-subtle);
+}
+.attachmentImageUnavailable > span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-1);
+}
+.imageGroup {
+  min-width: 0;
+  margin-top: var(--space-2);
+}
+.imageList {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-1);
+}
+.imageGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  width: 22.5rem;
+  max-width: 100%;
+}
+.imageOverflow {
+  @apply text-heading;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-on-media);
+  background: var(--bg-media-glass);
+  pointer-events: none;
+}
+
+html[data-keyboard-navigation] .attachmentImage:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+/* Optional plugin accessories use only the space they actually render. */
+.composerContext {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-width: 0;
+}
+/* Soften the scroll edge without reserving a blank strip above the composer. */
+:is(.feed, .threadHistory)[data-jump-visible] + .composerContext::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: calc(-1 * var(--space-3));
+  height: var(--space-3);
+  background: linear-gradient(to bottom, transparent, var(--surface-panel));
+  pointer-events: none;
+}
+/* The existing editor owns text; this surface owns only composer layout. */
+.composer {
+  --composer-gap: var(--space-4);
+  box-sizing: border-box;
+  min-width: 0;
+  align-self: stretch;
+  position: relative;
+  border: 1px solid var(--border-standard);
+  background: var(--surface-composer);
+  /* Match the send control plus its inset, measured from the outer border. */
+  border-radius: calc(var(--radius-icon-button) + var(--space-1h) + 1px);
+  box-shadow: var(--shadow-xs);
+  padding: var(--space-3) var(--space-1h) var(--space-1h);
+  width: min(calc(100% - 2 * var(--space-4)), var(--buzz-message-width, 52rem));
+  margin: 0 auto var(--space-4);
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: var(--composer-gap);
+  color: var(--text-standard);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  letter-spacing: var(--text-body--letter-spacing);
+}
+.feed:has(.emptyConversation) .edge:empty {
+  min-height: 0;
+}
+:where(.feed:has([data-agent-connection-setup])) .emptyConversation {
+  display: none;
+}
+.emptyConversation {
+  padding-block: var(--space-panel-inset);
+}
+.composer[data-chat-presentation] {
+  margin-bottom: var(--space-3);
+}
+/* The composer spans the same full width as a compact list. */
+:where(html[data-message-density="compact"]) .composer {
+  width: calc(100% - 2 * var(--space-4));
+}
+.empty {
+  padding: var(--space-8) var(--space-4);
+  color: var(--text-subtle);
+  font-size: var(--text-body-sm);
+  line-height: var(--text-body-sm--line-height);
+  letter-spacing: var(--text-body-sm--letter-spacing);
+}
+@media (max-width: 40.625rem) {
+  .feed {
+    padding-inline: var(--space-3);
+  }
+  .emptyConversation {
+    padding-block: var(--space-3);
+  }
+  .composer {
+    width: min(
+      calc(100% - 2 * var(--space-3)),
+      var(--buzz-message-width, 52rem)
+    );
+    margin: 0 auto var(--space-3);
+  }
+}
+.composer[data-editing] {
+  overflow: hidden;
+}
+.composerStatus {
+  margin: 0;
+  padding-inline: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  font-weight: var(--text-caption--font-weight);
+}
+.composerContent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-block-start: var(--space-1);
+  padding-inline-start: var(--space-1);
+}
+.composerInput {
+  @apply text-message;
+  box-sizing: border-box;
+  position: relative;
+  min-width: 0;
+  width: 100%;
+  padding-inline: var(--space-1);
+}
+.composer .composerInput [data-placeholder]::before {
+  color: var(--text-metadata);
+}
+/* Stands in for the editor's text placeholder, and shows only while it would. */
+.channelPlaceholder {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: var(--space-1);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-metadata);
+  pointer-events: none;
+}
+.channelPlaceholder::before {
+  content: attr(data-lead) " ";
+}
+.channelPlaceholder::after {
+  content: attr(data-name);
+}
+.composerInput:has(> .channelPlaceholder) [data-placeholder]::before {
+  visibility: hidden;
+}
+.composerInput:not(:has([data-placeholder])) > .channelPlaceholder {
+  display: none;
+}
+.composerActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+}
+.composerToolRow {
+  display: contents;
+}
+.composer[data-chat-presentation] .composerActions {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+.composer[data-chat-presentation] .composerToolRow {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  min-width: 0;
+  gap: var(--space-2);
+}
+.backgroundUpload {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+}
+.backgroundUploadBar {
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+  width: 64px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-inset);
+}
+.backgroundUploadFill,
+.backgroundUploadSweep {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--primary);
+}
+.backgroundUploadFill {
+  transform-origin: left;
+  transition: transform var(--duration-fast) linear;
+}
+.backgroundUploadSweep {
+  width: 33%;
+  animation: background-upload-sweep 1.2s ease-in-out infinite;
+}
+@keyframes background-upload-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .backgroundUploadFill {
+    transition: none;
+  }
+  .backgroundUploadSweep {
+    width: 100%;
+    opacity: 0.4;
+    animation: none;
+  }
+}
+.delivery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  color: var(--text-warning);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  margin-top: var(--space-1h);
+}
+.dayCalendar {
+  display: grid;
+  flex: none;
+  width: var(--space-5);
+  height: var(--space-5);
+  user-select: none;
+}
+.dayCalendar > * {
+  grid-area: 1 / 1;
+}
+.dayCalendar svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* Matches the former SVG numeral: half the tile, centred below the red band. */
+.dayCalendar [data-calendar-date] {
+  place-self: center;
+  padding-top: calc(var(--space-5) * 7 / 24);
+  line-height: 1;
+}
+.threadUnread {
+  width: 0.5rem;
+  height: 0.5rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--text-standard);
+}
+.threadDraft {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-subtle);
+}
+.threadWorking {
+  margin-inline-start: var(--space-1);
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-standard);
+}
+.messageBody :where([data-thread-summary]) > [class~="buzz-button-label"] {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.messageBody [data-thread-summary] {
+  max-width: 100%;
+  align-self: flex-start;
+  margin-inline-start: var(--space-3);
+  margin-top: var(--space-1);
+}
+/* Channel and thread-branch reply summaries share one caption treatment. */
+.messageBody [data-thread-summary],
+.replyBranchSummary > [data-thread-summary] {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  font-weight: var(--type-weight-regular);
+  padding: var(--space-1);
+  padding-right: var(--space-1h);
+}
+/* Compact summaries keep their 24px participants but drop the control's
+   spare block padding. */
+:where(html[data-message-density="compact"])
+  .messageBody
+  [data-thread-summary] {
+  min-height: 0;
+  margin-top: var(--space-half);
+  padding-block: var(--space-half);
+}
+.messageBody [data-reply-connector] {
+  margin-inline-start: calc(var(--space-4) + var(--space-3));
+  max-width: calc(100% - var(--space-4) - var(--space-3));
+}
+.messageBody [data-reply-connector]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(0px - var(--space-3));
+  inset-block-end: 50%;
+  inline-size: var(--space-3);
+  block-size: 50%;
+  border-inline-start: 2px solid var(--border-message-thread);
+  border-block-end: 2px solid var(--border-message-thread);
+  border-end-start-radius: var(--radius-control);
+  pointer-events: none;
+}
+
+.threadHistory {
+  --message-hover-inset: var(--space-4);
+  --timeline-measure: var(--buzz-message-width, 52rem);
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  /* Narrower than the channel feed's panel inset; aligns with the composer. */
+  padding: 0 var(--space-4);
+  /* The original starts space-4 below the header, less its .message padding. */
+  padding-top: calc(var(--space-4) - var(--space-3) - var(--space-half));
+  /* The end spacer below replaces bottom padding, so the jump button's sticky
+     offset has no padding to cross. */
+  --history-bottom-inset: 0px;
+  /* ThreadPanel owns every layout-shift correction here (resize, older-page and
+     exact-target anchors). Browser scroll anchoring would correct the same shift
+     first, and the exact-target anchor would then apply it a second time. */
+  overflow-anchor: none;
+  /* Older-history corrections hide overflow for a task (scroll-correction.ts). */
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+/* Compact gives conversations the window's full width, as list layouts do. */
+:where(html[data-message-density="compact"]) :is(.feed, .threadHistory) {
+  --timeline-measure: 100%;
+  --message-hover-start-inset: var(--space-3);
+  padding-inline-start: var(--space-3);
+}
+/* Measure loaded rows without painting a scroll position we will replace,
+   then fade them in once positioned. */
+.threadHistory > [data-thread-rows] {
+  width: min(100%, var(--timeline-measure));
+  margin-inline: auto;
+  transition: opacity var(--duration-state) var(--easing-state);
+  /* A stacking context inside the scroller: each scroll update then reaches
+     the rows' layers from here, not from the panel around the scroller. The
+     jump control and composer stay outside it and keep their order. */
+  isolation: isolate;
+}
+.threadHistory[data-positioning] > [data-thread-rows] {
+  opacity: 0;
+}
+/* Fills whichever thread area is waiting. The mark waits one state change
+   before appearing, so a thread that loads at once never flashes it. */
+.threadLoading {
+  container-type: size;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  animation: thread-loading-in var(--duration-state) var(--easing-enter)
+    var(--duration-state) both;
+}
+.threadHistory > .threadLoading {
+  position: absolute;
+  inset: 0;
+}
+/* The mark scales with the waiting area: a side pane and a full main pane
+   both read it as the thread's placeholder, not a stray icon. */
+.threadLoading picture {
+  display: block;
+  width: clamp(3.35rem, 16cqmin, 6.7rem);
+  line-height: 0;
+}
+.threadLoading img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+:root[data-color-mode="dark"] .threadLoading picture {
+  filter: invert(1);
+}
+@keyframes thread-loading-in {
+  from {
+    opacity: 0;
+  }
+}
+.threadHistoryPageStatus {
+  padding: var(--space-2);
+  color: var(--text-subtle);
+  font-size: var(--text-caption);
+}
+.threadHistoryPageStatus p {
+  margin: 0;
+}
+.threadHistory ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+/* A thread notice keeps its recovery aligned beneath its text. */
+.threadNotice {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  color: var(--text-subtle);
+  font-size: var(--text-body-sm);
+  line-height: var(--text-body-sm--line-height);
+  letter-spacing: var(--text-body-sm--letter-spacing);
+}
+.threadHistoryControls {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+}
+/* Where the thread lives, above its history; the thread tab stays its title. */
+.threadParent {
+  flex: none;
+  margin: 0;
+  /* The thread history's inset, so the name sits over its original message. */
+  padding: var(--space-2) var(--space-4) 0;
+  color: var(--text-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  overflow-wrap: anywhere;
+}
+/* The pane cannot reflow the name as a whole control, so its label wraps. */
+.threadParent > button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.threadNote {
+  color: var(--text-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+.threadHistoryControls .threadNote {
+  width: 100%;
+}
+.composerLeadingTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: var(--space-half);
+  border-radius: var(--radius-control);
+}
+.composerLeadingTools:empty {
+  display: none;
+}
+.composerLeadingTools[data-recipients] {
+  border-radius: var(--radius-pill);
+  padding-inline: var(--space-half);
+  background: var(--affordance-subtle);
+}
+.mentionRecipients {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
+}
+.mentionRecipientArtwork {
+  display: grid;
+  position: relative;
+  overflow: hidden;
+}
+.mentionRecipientRemove {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--affordance-prominent);
+  color: var(--text-on-prominent);
+  opacity: 0;
+}
+.mentionRecipients
+  [data-mention-recipient]:not([data-disabled]):is(:hover, :focus-visible)
+  .mentionRecipientRemove {
+  opacity: 1;
+}
+.mediaAttachments {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.fileAttachment {
+  text-align: start;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--space-5) / 2 + var(--space-1));
+  width: 18rem;
+  box-sizing: border-box;
+  min-height: calc(36px + 2 * var(--space-2) + 2px);
+  max-width: 100%;
+  margin-top: var(--space-2);
+  padding: var(--space-2) calc(var(--space-5) / 2);
+  border: 1px solid var(--border-standard);
+  border-radius: var(--radius-icon-button);
+  background: var(--surface-inset);
+  color: var(--text-standard);
+  text-decoration: none;
+  font-size: var(--text-body-sm);
+  line-height: var(--text-body-sm--line-height);
+  letter-spacing: var(--text-body-sm--letter-spacing);
+}
+.fileAttachment:is(a, button) {
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .fileAttachment:is(a, button):hover {
+    background: var(--surface-hover);
+  }
+}
+.fileAttachment > svg {
+  flex-shrink: 0;
+}
+html[data-keyboard-navigation] .fileAttachment:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.fileGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.fileAttachmentBody {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  display: grid;
+  gap: 0;
+}
+.fileAttachmentName,
+.fileAttachmentMeta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fileAttachmentName {
+  font-size: var(--text-label-sm);
+  font-weight: var(--text-label-sm--font-weight);
+  line-height: var(--text-label-sm--line-height);
+  letter-spacing: var(--text-label-sm--letter-spacing);
+}
+.fileAttachmentMeta {
+  color: var(--text-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+.filePreviewAttachment {
+  display: flex;
+  align-items: center;
+  width: 21rem;
+  max-width: 100%;
+  min-width: 0;
+  margin-top: var(--space-2);
+  border: 1px solid var(--border-standard);
+  border-radius: var(--radius-row);
+  background: var(--surface-inset);
+  color: var(--text-standard);
+  font-size: var(--text-body-sm);
+  line-height: var(--text-body-sm--line-height);
+  letter-spacing: var(--text-body-sm--letter-spacing);
+  font-weight: var(--text-body-sm--font-weight);
+}
+.filePreviewMain {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.fileDownloadAction {
+  display: flex;
+  align-self: stretch;
+}
+.fileGroup .fileAttachment,
+.fileGroup .filePreviewAttachment {
+  margin-top: 0;
+}
+.audioAttachment {
+  flex-wrap: wrap;
+  position: relative;
+  width: 24rem;
+  max-width: 100%;
+  min-inline-size: 0;
+  margin: var(--space-2) 0 0;
+  border: 1px solid var(--border-standard);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--size-control-sm);
+  background: var(--surface-inset);
+}
+.audioAttachment [data-download-feedback] {
+  flex-basis: 100%;
+}
+.audioAttachment audio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.audioAttachment .audioSeek[type="range"] {
+  --media-range-background: linear-gradient(
+    to right,
+    var(--text-standard) 0 var(--progress),
+    var(--border-prominent) var(--progress) 100%
+  );
+  height: 2rem;
+}
+.audioAttachment .audioSeek:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.attachmentUnavailable.audioUnavailable {
+  border-color: var(--border-warning);
+  background: var(--affordance-warning);
+  color: var(--text-warning);
+}
+html[data-keyboard-navigation] .audioSeek:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+.mediaPreview {
+  --media-preview-radius: 16px;
+  --media-controls-inset: 6px;
+  container: media-preview / inline-size;
+  position: relative;
+  display: block;
+  /* A definite preferred width keeps outgoing fit-content messages from
+     collapsing to their byline. max-width still lets narrow panes shrink. */
+  width: min(32rem, calc(min(28rem, 56vh) * var(--media-ratio, 16 / 9)));
+  max-width: 100%;
+  aspect-ratio: var(--media-ratio, 16 / 9);
+  overflow: visible;
+  margin-block: var(--space-1);
+  padding: 0;
+  border: 0;
+  border-radius: var(--media-preview-radius);
+  background: transparent;
+  color: var(--text-inverse);
+  isolation: isolate;
+}
+button.mediaPreview {
+  cursor: zoom-in;
+}
+.mediaPreviewThread {
+  width: min(32rem, calc(min(22rem, 45vh) * var(--media-ratio, 16 / 9)));
+}
+.mediaPreviewPixels > img:not(.mediaPoster),
+.mediaVideo {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--surface-inverse);
+}
+.mediaPreviewPixels > img:not(.mediaPoster) {
+  object-fit: cover;
+}
+.mediaPoster {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.mediaPlay,
+.mediaExpand {
+  position: absolute;
+  z-index: 2;
+}
+.mediaPlay {
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+}
+.mediaExpand {
+  top: 0.75rem;
+  right: 0.75rem;
+}
+.mediaTime {
+  position: absolute;
+  left: var(--space-3);
+  bottom: var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  color: var(--text-inverse);
+  background: var(--surface-inverse);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.mediaTimeLink {
+  display: flex;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) and (pointer: fine) {
+  .mediaPreview[data-video-preview]:not(:hover):not(:has(:focus-visible)):not(
+      :has([aria-expanded="true"])
+    )
+    .mediaExpand
+    button {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .mediaPreview[data-playing]:not(:hover):not(:has(:focus-visible)):not(
+      :has([aria-expanded="true"])
+    )
+    .mediaPlay,
+  .mediaPreview[data-playing]:not(:hover):not(:has(:focus-visible)):not(
+      :has([aria-expanded="true"])
+    )
+    .mediaTime {
+    opacity: 0;
+  }
+}
+.mediaComposerAnchor {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-1h);
+  padding: var(--space-1) var(--space-1h) var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  color: var(--text-standard);
+  background: var(--affordance-selected);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.mediaViewerBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: var(--space-8);
+  background: var(--overlay);
+}
+.mediaViewer {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(90rem, 100%);
+  height: min(54rem, calc(100vh - 4rem));
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  background: var(--surface-panel);
+  box-shadow: var(--elevation-popover);
+}
+.mediaViewer[data-color-mode="dark"] {
+  color: var(--text-standard);
+  --text-primary: var(--text-standard);
+}
+.mediaViewerHeading {
+  width: 100%;
+}
+.mediaViewerImage,
+.mediaViewerVideo {
+  min-height: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+@media (max-width: 40.625rem) {
+  .mediaViewerBackdrop {
+    padding: 0;
+  }
+  .mediaViewer {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+  }
+  .mediaPreview {
+    width: min(32rem, calc(min(18rem, 56vh) * var(--media-ratio, 16 / 9)));
+  }
+  .mediaPreviewThread {
+    width: min(32rem, calc(min(18rem, 45vh) * var(--media-ratio, 16 / 9)));
+  }
+  .audioAttachment {
+    max-width: 100%;
+  }
+}
+
+.mediaReviewBackdrop {
+  container: media-review / inline-size;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  padding: var(--space-6);
+  background: var(--overlay);
+}
+.mediaReviewViewer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(19rem, 24rem);
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(96rem, 100%);
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  background: var(--surface-panel);
+  box-shadow: var(--elevation-popover);
+}
+.mediaReviewHeading {
+  grid-column: 1 / -1;
+  min-width: 0;
+  background: var(--surface-panel);
+}
+/* The layout owns the native drag target; shared header actions keep their input. */
+.mediaReviewHeading > header,
+.mediaViewerHeading > header {
+  pointer-events: none;
+}
+.mediaReviewHeading [class~="panel-header-actions"],
+.mediaViewerHeading [class~="panel-header-actions"] {
+  pointer-events: auto;
+}
+.mediaReviewHeading [class~="panel-header-title"],
+.mediaViewerHeading [class~="panel-header-title"] {
+  flex: 1 1 0;
+}
+.mediaReviewHeading [class~="panel-header-actions"] {
+  flex-shrink: 0;
+}
+.mediaReviewStage {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-4);
+  background: var(--surface-inverse);
+}
+.mediaReviewConversation {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-panel);
+}
+.mediaReviewThread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--space-4);
+  scrollbar-width: thin;
+}
+.mediaReviewThreadHeading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex-shrink: 0;
+  margin-bottom: var(--space-2);
+  background: var(--surface-panel);
+}
+.mediaReviewCommentCount {
+  padding-inline: var(--space-2);
+  color: var(--text-subtle);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.mediaReviewThread .message {
+  padding-bottom: var(--space-4);
+}
+.mediaReviewThread .avatar {
+  width: 2rem;
+  height: 2rem;
+}
+.mediaReviewComposer {
+  display: contents;
+}
+/* Media comments have frame controls above the composer, not scrollback to
+   float over. Give active typing/agents their own row; idle still takes no space. */
+.mediaReviewComposer [data-conversation-activity][data-audience="humans"] {
+  position: static;
+  margin: var(--space-2) var(--space-4);
+}
+.mediaReviewTimeOption {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) 0;
+  flex-wrap: wrap;
+  color: var(--text-subtle);
+  font-size: var(--text-caption);
+}
+.mediaReviewTimeOption > span {
+  color: var(--text-subtle);
+  font-family: var(--font-mono);
+  font-weight: var(--text-label--font-weight);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 50rem) {
+  .mediaReviewBackdrop {
+    padding: 0;
+  }
+  .mediaReviewViewer {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    border-radius: 0;
+  }
+  .mediaReviewConversation {
+    max-height: 18rem;
+  }
+}
+
+.imageReviewStage {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.imageReviewStage > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform-origin: center;
+}
+.imageReviewStage:not(.imageReviewPannable) > img[data-review-media] {
+  cursor: zoom-in;
+}
+.imageReviewPannable {
+  cursor: grab;
+}
+.imageReviewDragging {
+  cursor: grabbing;
+}
+.imageReviewToolbar {
+  width: max-content;
+  max-width: calc(100% - 2rem);
+  color: var(--text-on-media);
+  border-radius: var(--size-control-sm);
+  isolation: isolate;
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: var(--space-4);
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--space-2);
+}
+.imageReviewToolbar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  @apply media-glass;
+}
+.imageReviewToolbar::before,
+.imageReviewToolbar > * {
+  opacity: var(--image-control-opacity, 1);
+  transition: opacity var(--duration-state) var(--easing-enter);
+}
+.imageReviewZoom > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+@media (hover: hover) and (pointer: fine) {
+  /* Programmatic gallery focus can remain :focus-visible after a mouse click. */
+  html:not([data-keyboard-navigation])
+    .imageReviewStage:not([data-controls-revealed]):is(
+      :not(:hover),
+      [data-controls-idle]
+    )
+    .imageReviewToolbar,
+  .imageReviewStage:not([data-controls-revealed]):is(
+      :not(:hover),
+      [data-controls-idle]
+    ):not(:focus-visible):not(:has(:focus-visible))
+    .imageReviewToolbar {
+    --image-control-opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .imageReviewToolbar::before,
+  .imageReviewToolbar > * {
+    transition: none;
+  }
+}
+
+.imageReviewSwitcher,
+.imageReviewZoom {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.imageReviewSwitcher > span,
+.imageReviewPercent {
+  min-width: 2.8rem;
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+@media (max-width: 40.625rem) {
+  .imageReviewToolbar {
+    max-width: calc(100% - 1rem);
+    bottom: var(--space-2);
+    gap: var(--space-1) var(--space-2);
+  }
+}
+
+.attachmentUnavailable,
+.mediaReviewUnavailable {
+  font-size: var(--text-body-sm);
+}
+.attachmentUnavailable {
+  display: inline-block;
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-standard);
+  border-radius: var(--radius-control);
+  background: var(--affordance-subtle);
+}
+.text[data-single-emoji] img {
+  vertical-align: top;
+}
+.text[data-single-emoji] {
+  margin: var(--space-1) 0 0;
+}
+
+.text,
+.plainText {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-message);
+  line-height: var(--text-message--line-height);
+  letter-spacing: var(--text-message--letter-spacing);
+  font-weight: var(--text-message--font-weight);
+  overflow-wrap: anywhere;
+}
+.plainText {
+  white-space: pre-wrap;
+}
+.text :where(p, li),
+.plainText {
+  text-wrap-style: pretty;
+}
+
+/* Metadata after the body's last line; on its own line after a closing block
+   or plugin card, or after attachments when no body is drawn. A large-emoji
+   paragraph is itself `.text` and keeps its marker inline. */
+.edited {
+  color: var(--message-metadata, var(--text-metadata));
+  font-size: var(--text-caption);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+/* A plugin card's marker sits in its bubble, above the reactions. */
+.messagePayload > .edited,
+.messageBubble > .edited {
+  display: block;
+  margin-top: var(--space-1);
+}
+.audienceLine > .edited {
+  flex: none;
+  margin-inline-end: auto;
+}
+.text:not(p) > .edited {
+  display: block;
+  /* Its leading space separates an inline marker; here it would indent. */
+  white-space: normal;
+}
+.text:not(p) > :has(+ .edited:last-child) {
+  margin-bottom: var(--space-1);
+}
+.message[data-viewer-message] .messagePayload > .edited {
+  text-align: end;
+}
+/* The edit marker follows a short preview and stays visible beside a long one. */
+.audiencePreview:has(+ .edited) {
+  flex: 0 1 auto;
+}
+
+.mention {
+  display: inline;
+  padding: 0 var(--space-half);
+  border: 0;
+  border-radius: var(--radius-chip);
+  font: inherit;
+  line-height: inherit;
+  color: var(--text-standard);
+  background: var(--affordance-selected);
+  cursor: pointer;
+}
+.mention:hover {
+  text-decoration: underline;
+}
+.mention:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.membership {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  /* Keep spacing inside the virtual row so its measured and visible tops agree.
+     A quiet caption, about as tall as the day divider. */
+  padding: var(--space-2) 0;
+  color: var(--text-subtle);
+  @apply text-caption;
+}
+.membership p {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A quiet log line: member names keep the caption color at rest, carry
+   medium weight as their only resting cue, and take the inline-reference
+   color while hovered or keyboard-focused. The shared chip fill and ring stay. */
+.membership .membershipName {
+  --link-text: var(--text-subtle);
+  /* Restated over the channel host's button reset. */
+  color: var(--link-text);
+  font-weight: var(--type-weight-medium);
+}
+.membership .membershipName:hover,
+html[data-keyboard-navigation] .membership .membershipName:focus-visible {
+  --link-text: var(--text-link);
+}
+.membershipPeople {
+  max-height: min(20rem, 50vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-top: var(--space-2);
+  @apply text-body-sm text-standard;
+}
+.membershipPeople ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.membershipAvatars,
+.mentionRecipients {
+  /* How far each avatar tucks under the next; the stack's trailing padding
+     and the overflow count's margin balance it from the same value. */
+  --avatar-overlap: var(--space-1h);
+  display: flex;
+  flex-shrink: 0;
+  padding-right: var(--avatar-overlap);
+}
+.membershipAvatar,
+.mentionRecipients > [data-mention-recipient] {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  min-height: 1.75rem;
+  margin-right: calc(-1 * var(--avatar-overlap));
+  border: 2px solid var(--surface-panel);
+  overflow: hidden;
+  background: var(--surface-panel);
+  color: var(--text-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+
+.membershipAvatar {
+  width: var(--space-5);
+  height: var(--space-5);
+  min-height: var(--space-5);
+}
+
+/* Overflow counts are group metadata, not profile artwork: a pill that grows
+   with its digits but still ends the stack as its last member, overlapping
+   the previous avatar by --avatar-overlap like every avatar before it. */
+.membershipAvatarCount {
+  /* Left unpositioned so the positioned .membershipAvatar siblings paint over
+     it: the avatar covers the pill's leading --avatar-overlap and the pill
+     reads as sitting behind the stack. The "+" stays fully visible because
+     the 2px border plus --space-1h left padding exceed --avatar-overlap, so
+     the glyph starts just past the covering avatar's right edge. That
+     clearance relies on the padding matching --avatar-overlap (both
+     --space-1h); revisit the padding if the overlap token is retuned. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: var(--space-5);
+  margin-right: calc(-1 * var(--avatar-overlap));
+  padding: 0 var(--space-1h);
+  border: 2px solid var(--surface-panel);
+  border-radius: var(--radius-pill);
+  background: var(--affordance-selected);
+  color: var(--text-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  white-space: nowrap;
+}
+
+.typing {
+  color: var(--text-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  height: 1lh;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachmentUnavailable {
+  color: var(--text-subtle);
+}
+.mediaReviewUnavailable {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: var(--space-4);
+  color: var(--text-standard);
+}
+
+.composer[data-file-drag] {
+  border-color: var(--border-focus);
+  background: var(--surface-inset);
+}
+
+.messageActionsSlot {
+  display: contents;
+}
+.messageActions {
+  order: 1;
+  flex-shrink: 0;
+  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
+  width: fit-content;
+  gap: var(--space-half);
+  padding: var(--space-half);
+  margin-inline-start: auto;
+  scroll-margin-block-start: var(--space-2);
+  scroll-margin-inline-end: var(--space-3);
+  /* Controls are not conversation text: a selection that spans rows passes
+     through this bar, and engines copy button labels the user never saw. */
+  user-select: none;
+  @apply popover-surface;
+  --floating-radius: var(--radius-control);
+  --floating-inset: var(--space-half);
+}
+@media (hover: hover) and (pointer: fine) {
+  .messageHeader {
+    position: relative;
+  }
+  .messageActionsSlot {
+    display: block;
+    position: absolute;
+    inset-inline-end: 0;
+    top: calc(100% + var(--space-1));
+    width: 100%;
+    height: 0;
+  }
+  .message:is([data-layout="continuation"], [data-stack-previous])
+    .messageActionsSlot {
+    top: 0;
+  }
+  .messageActions {
+    flex-wrap: wrap;
+    max-width: none;
+    opacity: 0;
+    pointer-events: none;
+    translate: 0 -100%;
+  }
+  /* Every row keeps its closed bar laid out (including the placeholder before
+     first hover), and WebKit composites each backdrop blur, even at opacity 0.
+     Closed bars are invisible, so they skip the glass; an open bar is
+     :popover-open and keeps it. */
+  .messageActions:not(:popover-open) {
+    backdrop-filter: none;
+  }
+  /* Closed controls remain focusable at the slot, not at viewport offsets. */
+  .messageActions[popover] {
+    position: absolute;
+    inset: auto;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    margin: 0;
+    overflow: visible;
+  }
+  .messageActions[popover]:popover-open {
+    position: fixed;
+    inset: auto;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (
+    prefers-reduced-motion: no-preference
+  ) {
+  html:not([data-keyboard-navigation]) .messageActions[popover]:popover-open {
+    animation: message-actions-in calc(var(--duration-state) / 2)
+      var(--easing-enter);
+  }
+}
+@keyframes message-actions-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-half)) scale(0.98);
+    filter: blur(0.5px);
+    gap: calc(var(--space-half) / 2);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+    gap: var(--space-half);
+  }
+}
+
+.replyBranch {
+  position: relative;
+  --reply-spine-start: 100%;
+  --reply-indent: var(--size-control);
+  --reply-spine-offset: calc(var(--size-control-sm) / 2);
+}
+.replyBranchSummary {
+  margin-inline-start: calc(var(--size-control-sm) + var(--space-2));
+}
+/* Summary metadata can reflow as whole avatar/count groups at narrow widths. */
+.replyBranchSummary > button {
+  max-width: 100%;
+}
+.replyBranchSummary > button > [class~="buzz-button-label"] {
+  flex-wrap: wrap;
+}
+/* Replies indent from both edges, so a reply on either side reads as nested. */
+.replyBranchPanel {
+  position: relative;
+  padding-inline: var(--reply-indent);
+}
+/* A wide hit area centred on the thread line folds the branch. */
+.replyBranchCollapse {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--reply-spine-offset) - var(--space-2));
+  inline-size: calc(2 * var(--space-2));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  cursor: pointer;
+}
+.replyBranchCollapse::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(50% - 1px);
+  inline-size: 2px;
+  border-radius: var(--radius-control);
+  background: transparent;
+}
+.replyBranchCollapse:hover::before,
+html[data-keyboard-navigation] .replyBranchCollapse:focus-visible::before {
+  background: var(--border-message-thread);
+}
+html[data-keyboard-navigation] .replyBranchCollapse:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+.replyItem {
+  position: relative;
+}
+.replyBranchPanel > ol > .replyItem::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--reply-spine-offset) - var(--reply-indent));
+  /* Browsers without anchor positioning assume the avatar ends the row. */
+  inset-block: 0 calc(var(--space-half) + var(--size-control-sm) / 2);
+  inline-size: calc(
+    var(--reply-indent) -
+    var(--reply-spine-offset) -
+    var(--space-1)
+  );
+  border-inline-start: 1px solid var(--border-message-thread);
+  border-block-end: 1px solid var(--border-message-thread);
+  border-end-start-radius: var(--radius-control);
+  pointer-events: none;
+}
+/* Each reply's own avatar anchors its hook, so the hook lands on the avatar
+   whatever renders around it: reactions, delivery notices, an open agents
+   disclosure, or an agent's activity on the reply, whose avatar is not the
+   reply's. */
+.replyItem {
+  anchor-scope: --reply-avatar;
+}
+:where(.replyItem) .messageAvatar:not([data-message-activity] *),
+:where(.replyItem .audienceLine) > .audienceAvatar:first-child {
+  anchor-name: --reply-avatar;
+}
+@supports (anchor-name: --reply-avatar) {
+  .replyBranchPanel > ol > .replyItem::before {
+    inset-block-end: anchor(
+      --reply-avatar center,
+      calc(var(--space-half) + var(--size-control-sm) / 2)
+    );
+    inset-inline-end: calc(anchor(--reply-avatar start, 100%) + var(--space-1));
+    inline-size: auto;
+  }
+}
+/* Stacked bubbles share the last one's avatar, so only that row hooks in.
+   Match the row's own marker, not rows nested inside an agents disclosure. */
+.replyBranchPanel
+  > ol
+  > .replyItem:has(
+    > .replyBranch > .replyBranchMessage > [data-message-id] > [data-stack-next]
+  )::before {
+  content: none;
+}
+.replyBranchPanel > ol > .replyItem:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--reply-spine-offset) - var(--reply-indent));
+  inset-block: 0;
+  border-inline-start: 1px solid var(--border-message-thread);
+  pointer-events: none;
+}
+.replyContext {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  padding-inline-end: var(--space-2);
+  color: var(--text-standard);
+  background: var(--surface-inset);
+  border-radius: var(--radius-control);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+/* The slot owns its gap so closing leaves no empty flex-row spacing. */
+.composerReplySlot {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-block-end: calc(-1 * var(--composer-gap));
+  margin-block-start: 0;
+}
+.composerReplySlot[data-open] {
+  grid-template-rows: 1fr;
+  margin-block-start: calc(-1 * var(--space-1h));
+}
+.composerReplyClip {
+  min-height: 0;
+  overflow: hidden;
+}
+.composerReplyContent {
+  padding-block-end: var(--composer-gap);
+  opacity: 0;
+  transform: translateY(var(--space-1h));
+}
+.composerReplySlot[data-open] .composerReplyContent {
+  opacity: 1;
+  transform: translateY(0);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-keyboard-navigation]) .composerReplySlot {
+    transition:
+      grid-template-rows var(--duration-state) var(--easing-enter),
+      margin-block-start var(--duration-state) var(--easing-enter);
+  }
+  html:not([data-keyboard-navigation]) .composerReplySlot[data-open] {
+    transition-duration: var(--duration-settle);
+
+    @starting-style {
+      grid-template-rows: 0fr;
+      margin-block-start: 0;
+    }
+  }
+  html:not([data-keyboard-navigation]) .composerReplyContent {
+    transition:
+      opacity var(--duration-fast) var(--easing-enter),
+      transform var(--duration-state) var(--easing-enter);
+  }
+  html:not([data-keyboard-navigation])
+    .composerReplySlot[data-open]
+    .composerReplyContent {
+    transition:
+      opacity var(--duration-state) var(--easing-enter),
+      transform var(--duration-settle) var(--easing-enter);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(var(--space-1h));
+    }
+  }
+}
+.replyContext > div {
+  min-width: 0;
+  flex: 1;
+}
+.replyContext p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-subtle);
+}
+/* The bubble owns the reading measure; prose fills its padded content box. */
+.messageBubble > :is(.text, .plainText) {
+  max-width: 100%;
+}
+.message[data-layout="continuation"] .text {
+  margin-top: 0;
+}
+
+.replyBranch[data-layout="continuation"] {
+  --reply-spine-start: 100%;
+}
+.replyBranchMessage {
+  position: relative;
+}
+.replyBranch[data-open="true"] > .replyBranchMessage::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: var(--reply-spine-offset);
+  inset-block: var(--reply-spine-start) calc(-1 * var(--space-2));
+  border-inline-start: 1px solid var(--border-message-thread);
+  pointer-events: none;
+}
+/* A branch started by the viewer sits on the right, so its spine, hooks
+   and summary mirror to stay beside the avatar that started it. */
+.replyBranch:has(
+  > .replyBranchMessage > [data-message-id] > [data-viewer-message]
+) > .replyBranchSummary {
+  display: flex;
+  justify-content: flex-end;
+  margin-inline: 0 calc(var(--size-control-sm) + var(--space-2));
+}
+.replyBranch[data-open="true"]:has(
+    > .replyBranchMessage > [data-message-id] > [data-viewer-message]
+  )
+  > .replyBranchMessage::after {
+  inset-inline: auto var(--reply-spine-offset);
+  border-inline-start: 0;
+  border-inline-end: 1px solid var(--border-message-thread);
+}
+.replyBranch:has(
+    > .replyBranchMessage > [data-message-id] > [data-viewer-message]
+  )
+  > .replyBranchPanel
+  > .replyBranchCollapse {
+  inset-inline: auto calc(var(--reply-spine-offset) - var(--space-2));
+}
+.replyBranch:has(
+    > .replyBranchMessage > [data-message-id] > [data-viewer-message]
+  )
+  > .replyBranchPanel
+  > ol
+  > .replyItem::before {
+  inset-inline: auto calc(var(--reply-spine-offset) - var(--reply-indent));
+  border-inline-start: 0;
+  border-inline-end: 1px solid var(--border-message-thread);
+  border-end-start-radius: 0;
+  border-end-end-radius: var(--radius-control);
+}
+@supports (anchor-name: --reply-avatar) {
+  .replyBranch:has(
+      > .replyBranchMessage > [data-message-id] > [data-viewer-message]
+    )
+    > .replyBranchPanel
+    > ol
+    > .replyItem::before {
+    inset-inline-start: calc(anchor(--reply-avatar end, 100%) + var(--space-1));
+  }
+}
+.replyBranch:has(
+    > .replyBranchMessage > [data-message-id] > [data-viewer-message]
+  )
+  > .replyBranchPanel
+  > ol
+  > .replyItem:not(:last-child)::after {
+  inset-inline: auto calc(var(--reply-spine-offset) - var(--reply-indent));
+  border-inline-start: 0;
+  border-inline-end: 1px solid var(--border-message-thread);
+}
+
+/* A reply on the other side of the branch has its avatar out of reach, so the
+   line runs straight past the whole reply instead of hooking toward an empty
+   edge. */
+.replyBranch:not(
+    :has(> .replyBranchMessage > [data-message-id] > [data-viewer-message])
+  )
+  > .replyBranchPanel
+  > ol
+  > .replyItem:has(
+    > .replyBranch
+      > .replyBranchMessage
+      > [data-message-id]
+      > [data-viewer-message]
+  )::before,
+.replyBranch:has(
+    > .replyBranchMessage > [data-message-id] > [data-viewer-message]
+  )
+  > .replyBranchPanel
+  > ol
+  > .replyItem:not(
+    :has(
+      > .replyBranch
+        > .replyBranchMessage
+        > [data-message-id]
+        > [data-viewer-message]
+    )
+  )::before {
+  inset-block-end: 0;
+  border-block-end: 0;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+/* Bound visual indentation without limiting reply ancestry. */
+.replyBranch[data-depth="6"] {
+  --reply-indent: 0px;
+  --reply-spine-offset: calc(0px - var(--space-3));
+  --reply-spine-start: 0px;
+}
+@container messages (max-width: 22.5rem) {
+  .replyBranch[data-depth="3"],
+  .replyBranch[data-depth="3"] .replyBranch {
+    --reply-indent: 0px;
+    --reply-spine-offset: calc(0px - var(--space-3));
+    --reply-spine-start: 0px;
+  }
+}
+@container messages (min-width: 22.5625rem) and (max-width: 30rem) {
+  .replyBranch[data-depth="4"],
+  .replyBranch[data-depth="4"] .replyBranch {
+    --reply-indent: 0px;
+    --reply-spine-offset: calc(0px - var(--space-3));
+    --reply-spine-start: 0px;
+  }
+}
+
+.messageGutter {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+/* A persistent sidebar can leave less than one indent of spare reading space. */
+@container messages (max-width: 20rem) {
+  .threadHistory {
+    padding-inline-end: var(--space-3);
+  }
+  .replyBranch[data-depth="0"],
+  .replyBranch[data-depth="0"] .replyBranch {
+    --reply-indent: 0px;
+    --reply-spine-offset: calc(0px - var(--space-3));
+    --reply-spine-start: 0px;
+  }
+  /* The end padding is a step narrower, so a right-side spine keeps the same
+     inset from the edge as a left-side one. */
+  .replyBranch[data-depth="0"]:has(
+    > .replyBranchMessage > [data-message-id] > [data-viewer-message]
+  ) {
+    --reply-spine-offset: calc(0px - var(--space-2));
+  }
+}
+
+.spoiler {
+  display: inline-block;
+  position: relative;
+  max-width: 100%;
+  border-radius: var(--radius-chip);
+  padding-inline: var(--space-half);
+  vertical-align: baseline;
+}
+.spoilerMask {
+  position: absolute;
+  overflow: hidden;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: inherit;
+  padding: 0;
+  background: transparent;
+  color: var(--text-standard);
+  cursor: pointer;
+}
+/* Two small repeating dot fields supply the old dust-like twinkle without a
+   canvas, per-particle nodes, observers, timers or a requestAnimationFrame loop. */
+.spoilerMask::before,
+.spoilerMask::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 2px 3px, currentColor 0.65px, transparent 1px),
+    radial-gradient(circle at 8px 7px, currentColor 0.5px, transparent 0.9px),
+    radial-gradient(circle at 5px 11px, currentColor 0.7px, transparent 1px);
+  background-size:
+    11px 13px,
+    17px 11px,
+    13px 17px;
+  animation: spoiler-twinkle 0.65s ease-in-out infinite alternate;
+}
+.spoilerMask::after {
+  background-position:
+    5px 7px,
+    3px 2px,
+    7px 5px;
+  animation-delay: -1.1s;
+  animation-duration: 0.9s;
+  animation-direction: alternate-reverse;
+}
+.spoilerMask:hover,
+.spoilerMask:focus-visible,
+.spoiler[data-revealed="true"] {
+  background-color: var(--affordance-subtle);
+}
+.spoilerContent {
+  position: relative;
+  visibility: hidden;
+  pointer-events: none;
+}
+.spoiler[data-revealed="true"] .spoilerContent {
+  visibility: visible;
+}
+.spoiler[data-revealed="true"] .spoilerContent :is(a, button) {
+  pointer-events: auto;
+}
+.spoiler[data-revealed="true"] .spoilerMask::before,
+.spoiler[data-revealed="true"] .spoilerMask::after {
+  display: none;
+  animation: none;
+}
+@keyframes spoiler-twinkle {
+  from {
+    opacity: 0.35;
+    transform: translate(-1px, 1px);
+  }
+  to {
+    opacity: 0.9;
+    transform: translate(1px, -1px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spoilerMask::before,
+  .spoilerMask::after {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+.rawDiff {
+  max-height: 25rem;
+  overflow: auto;
+  white-space: pre;
+  font-family: var(--font-mono);
+  font-size: var(--text-mono);
+  line-height: var(--text-mono--line-height);
+  letter-spacing: var(--text-mono--letter-spacing);
+  font-weight: var(--text-mono--font-weight);
+}
+
+html[data-keyboard-navigation] .rawDiff:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
+.mentionRecipients > [data-mention-recipient] {
+  border-color: var(--affordance-subtle);
+  background: var(--affordance-subtle);
+}
+
+.composer[data-attachments] {
+  --composer-gap: var(--space-2);
+  padding-top: var(--space-1h);
+  gap: var(--composer-gap);
+}
+
+.mediaTimeDigits {
+  padding-inline: var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-mono);
+  line-height: var(--text-mono--line-height);
+  letter-spacing: var(--text-mono--letter-spacing);
+  font-weight: var(--text-mono--font-weight);
+}
+.mediaTimeLabel {
+  color: var(--text-metadata);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  font-weight: var(--text-caption--font-weight);
+}
+/* Shared media review and compact video surfaces. */
+.mediaPreview[data-video-preview] {
+  /* Ordinary 9:16 portraits still fit at the readable 16rem width. */
+  max-height: min(32rem, 70vh);
+  width: min(24rem, max(16rem, calc(var(--media-ratio, 16 / 9) * 11.25rem)));
+}
+.mediaPreview[data-video-preview] .mediaExpand {
+  z-index: 4;
+  top: 0.5rem;
+  right: 0.5rem;
+}
+.darkReviewBackdrop {
+  padding: calc(var(--space-8) + var(--space-2));
+  background: transparent;
+  display: grid;
+  place-items: center;
+}
+.mediaReviewViewer {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 24rem);
+  max-width: 95rem;
+  max-height: 61.25rem;
+  border: 1px solid var(--affordance-subtle-hover);
+  border-radius: var(--media-preview-radius, var(--radius-container));
+  background: var(--surface-panel);
+}
+.mediaReviewViewer .mediaReviewStage {
+  color: var(--text-standard);
+  color-scheme: dark;
+  /* Legacy renderer aliases must resolve on this scoped dark surface. */
+  --text: var(--text-standard);
+  --text-primary: var(--text-standard);
+  --text-muted: var(--text-metadata);
+  --text-secondary: var(--text-metadata);
+  --surface: var(--surface-panel);
+  --surface-input: var(--surface-inset);
+  --surface-control: var(--affordance-subtle);
+  --surface-hover: var(--affordance-subtle-hover);
+  --border: var(--border-standard);
+  --border-input: var(--border-prominent);
+  --primary: var(--text-standard);
+  --on-primary: var(--surface-inset);
+  background: var(--bg-media-canvas);
+  padding: 0;
+}
+.mediaReviewViewer .mediaReviewConversation {
+  border-inline-start: 1px solid var(--border-standard);
+}
+.mediaReviewViewer[data-comments-hidden] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0px);
+}
+.mediaReviewViewer .mediaReviewComment {
+  padding-block: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.mediaReviewComment[data-selected] {
+  outline: 1px solid var(--border-prominent);
+  outline-offset: -1px;
+}
+.mediaReviewViewer .mediaReviewThread .message {
+  padding: 0;
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  column-gap: var(--space-2);
+}
+.mediaReviewViewer .mediaReviewThread .avatar {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.mediaReviewViewer .threadNote {
+  padding: var(--space-6) var(--space-3);
+  text-align: center;
+}
+@media (max-width: 50rem) {
+  .darkReviewBackdrop {
+    padding: var(--space-3);
+  }
+}
+
+.mediaPreview[data-video-preview] .mediaVideo,
+.mediaPreview[data-video-preview] .mediaPoster {
+  border-radius: inherit;
+  clip-path: var(--media-corner-clip, none);
+}
+.mediaReviewViewer .mediaReviewComment .message > :first-child,
+.mediaReviewViewer .mediaReviewComment [data-avatar-shape] {
+  width: 1.5rem;
+  height: 1.5rem;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  font-size: var(--text-caption);
+}
+@container media-review (max-width: 51.25rem) {
+  .mediaReviewViewer {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(10rem, 1fr) minmax(18rem, min(44vh, 22rem));
+    overflow-y: auto;
+  }
+  .mediaReviewViewer[data-comments-hidden] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(10rem, 1fr) minmax(0, 0px);
+  }
+  .mediaReviewViewer .mediaReviewConversation {
+    max-height: none;
+  }
+  .mediaReviewViewer[data-video] {
+    grid-template-rows: auto minmax(14rem, 1fr) minmax(18rem, min(44vh, 22rem));
+  }
+  .mediaReviewViewer[data-video][data-comments-hidden] {
+    grid-template-rows: auto minmax(14rem, 1fr) minmax(0, 0px);
+  }
+  .mediaReviewHeading {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+}
+
+/* Keep the sidebar at its resting size as it fades over the resized stage. */
+.mediaReviewConversationContent {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.mediaReviewViewer .mediaReviewConversationContent {
+  width: 24rem;
+}
+.mediaReviewViewer .mediaReviewConversation {
+  position: relative;
+  z-index: 1;
+  width: 24rem;
+  justify-self: end;
+}
+.mediaReviewViewer[data-review-resizing] .imageReviewStage {
+  overflow: visible;
+}
+.mediaReviewViewer[data-comments-motion] .mediaReviewConversation {
+  transition:
+    transform 200ms cubic-bezier(0.19, 1, 0.22, 1),
+    visibility 0s;
+}
+.mediaReviewViewer[data-comments-hidden] .mediaReviewConversation {
+  transform: translateX(100%);
+  visibility: hidden;
+  pointer-events: none;
+}
+.mediaReviewViewer[data-comments-motion][data-comments-hidden]
+  .mediaReviewConversation {
+  transition:
+    transform 200ms cubic-bezier(0.19, 1, 0.22, 1),
+    visibility 0s 200ms;
+}
+.mediaPreview[data-video-preview] .mediaExpand button {
+  transition: opacity var(--duration-fast) var(--easing-state);
+}
+@container media-review (max-width: 51.25rem) {
+  .mediaReviewViewer .mediaReviewConversation {
+    width: 100%;
+    height: clamp(18rem, 44vh, 22rem);
+    align-self: end;
+  }
+  .mediaReviewViewer[data-comments-hidden] .mediaReviewConversation {
+    transform: translateY(100%);
+  }
+  .mediaReviewViewer .mediaReviewConversationContent {
+    width: 100%;
+    height: clamp(18rem, 44vh, 22rem);
+    flex: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mediaReviewViewer[data-comments-motion],
+  .mediaReviewViewer[data-comments-motion] .mediaReviewConversation,
+  .mediaReviewViewer[data-comments-motion][data-comments-hidden]
+    .mediaReviewConversation,
+  .mediaPreview[data-video-preview] .mediaExpand button {
+    transition: none;
+  }
+}
+
+/* Let the photo travel from its chat position before restoring pan clipping. */
+.mediaReviewViewer[data-review-opening],
+.mediaReviewViewer[data-review-opening] .imageReviewStage {
+  overflow: visible;
+}
+
+.mediaReviewScrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--bg-scrim);
+}
+.darkReviewBackdrop > .mediaReviewViewer {
+  position: relative;
+}
+.mediaReviewViewer[data-review-closing] {
+  pointer-events: none;
+  transition: none;
+}
+.mediaReviewViewer[data-review-closing="shared"],
+.mediaReviewViewer[data-review-closing="shared"] .imageReviewStage {
+  overflow: visible;
+}
+
+.darkReviewBackdrop:has([data-review-pending]) {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mediaReviewViewer .mediaReviewHeading button,
+  .mediaPreview[data-video-preview] .mediaExpand button {
+    transition: none;
+  }
+}
+
+.mediaPreview[data-image-preview] {
+  cursor: zoom-in;
+}
+.imageOutline {
+  position: absolute;
+  /* Paint one hairline above the pixels so transparency cannot double it. */
+  z-index: 2;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+  border-radius: inherit;
+  box-shadow: 0 0 0 1px var(--border-image);
+}
+.mediaPreview[data-smooth-corners] .imageOutline,
+.attachmentImage[data-smooth-corners] .imageOutline {
+  border-radius: 0;
+  box-shadow: none;
+}
+.mediaPreview[data-smooth-corners] .mediaPreviewPixels,
+.attachmentImage[data-smooth-corners] .attachmentImagePixels {
+  border-radius: 0;
+}
+.imageOutline > path {
+  fill: none;
+  stroke: var(--border-image);
+  stroke-width: 1px;
+}
+.mediaViewerImage,
+.mediaViewerVideo {
+  background: var(--bg-media-canvas);
+}
+
+.imageReviewStage > img[data-gallery-departing] {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.imageReviewStage[data-gallery-loading] > img[data-review-media] {
+  visibility: hidden;
+}
+
+/* Focus the gallery/dialog itself for navigation; interactive controls keep their rings. */
+.imageReviewStage:focus,
+.mediaReviewViewer:focus {
+  outline: none;
+}
+
+.message[data-layout="timeline"],
+.feed .message[data-layout="continuation"] {
+  --message-side-space: calc(var(--size-control-sm) + var(--space-3));
+}
+.message[data-layout="timeline"] .messageGutter {
+  flex-basis: var(--size-control-sm);
+}
+.feed .message[data-layout="continuation"] .messageGutter {
+  flex-basis: var(--size-control-sm);
+}
+.text pre {
+  text-wrap-style: auto;
+}
+
+.channelJoinSurface {
+  @apply glass-secondary interaction-floating;
+  border-radius: var(--radius-capsule);
+  opacity: 1;
+  transform: translateY(0);
+}
+.channelJoinSurface[data-ready="false"] {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(var(--space-3));
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-keyboard-navigation]) .channelJoinSurface[data-ready="true"] {
+    transition:
+      opacity var(--duration-state) var(--easing-enter),
+      transform var(--duration-settle) var(--easing-enter);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(var(--space-3));
+    }
+  }
+}
+
+.jumpToLatest {
+  align-items: flex-end;
+  position: sticky;
+  z-index: 2;
+  /* Anchor the bottom edge, leaving space-3 for the shadow at any text size. */
+  top: calc(100% + var(--history-bottom-inset) - var(--space-3));
+  height: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+:is(.feed, .threadHistory) .jumpToLatest {
+  top: calc(
+    100% +
+    var(--history-bottom-inset) -
+    var(--space-3) -
+    var(--channel-preview-inset, 0px)
+  );
+}
+
+.jumpToLatestSurface {
+  @apply glass-secondary;
+  display: flex;
+  border-radius: var(--radius-capsule);
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(2px) scale(0.97);
+  filter: blur(2px);
+  transition:
+    opacity var(--duration-fast) var(--easing-state),
+    transform var(--duration-fast) var(--easing-settle),
+    filter var(--duration-fast) var(--easing-state),
+    visibility 0s var(--duration-fast);
+}
+.jumpToLatestSurface [data-jump-to-latest] {
+  padding-inline: var(--space-2);
+}
+.jumpToLatestSurface > button > [class~="buzz-button-label"] {
+  gap: var(--space-1);
+}
+.jumpToLatest[data-visible="true"] .jumpToLatestSurface {
+  visibility: visible;
+  pointer-events: auto;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  filter: blur(0);
+  transition-duration: var(--duration-state);
+  transition-delay: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .jumpToLatestSurface,
+  .jumpToLatest[data-visible="true"] .jumpToLatestSurface {
+    transform: none;
+    filter: none;
+    transition-property: opacity, visibility;
+  }
+}
+
+.sentFromThread {
+  padding-inline-start: var(--space-4);
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+  margin-block: var(--space-1);
+}
+
+.workflowOwner {
+  color: var(--text-subtle);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Content hugs short messages while rich content can use the available width. */
+.messageBubble {
+  position: relative;
+  --message-link: var(--text-message-link);
+  --message-inset: var(--space-2);
+  --message-radius: calc(
+    var(--text-message) *
+    var(--text-message--line-height) /
+    2 +
+    var(--space-2) +
+    var(--space-half)
+  );
+  --message-inner-radius: max(
+    0px,
+    calc(var(--message-radius) - var(--message-inset))
+  );
+  box-sizing: border-box;
+  width: fit-content;
+  font-size: var(--text-body-sm);
+  max-width: 100%;
+  min-width: 0;
+  margin-top: var(--space-1);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--message-radius);
+  background: var(--surface-message);
+  color: var(--text-standard);
+  overflow-wrap: anywhere;
+}
+/* Compact is a flat list without a bubble surface; see the flat list rules. */
+:where(html[data-message-density="compact"]) .messageBubble {
+  --surface-message: transparent;
+  --surface-message-hover: transparent;
+  margin-top: 0;
+  padding: 0;
+  border-radius: 0;
+}
+/* The compact hover and open-thread marker share geometry and paint. A pseudo
+   element is generated only by the state selectors below. */
+:where(html[data-message-density="compact"])
+.message:not(.messageHighlight)::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline: calc(-1 * var(--message-hover-inset, 0px));
+  inset-inline-start: calc(
+    -1 *
+    var(--message-hover-start-inset, var(--message-hover-inset, 0px))
+  );
+  z-index: -1;
+  pointer-events: none;
+  background: var(--affordance-subtle-hover);
+  opacity: 0.5;
+}
+
+:where(html[data-message-density="compact"])
+  .message:not(.messageHighlight):is(
+    [data-actions-revealed],
+    [data-thread-open]
+  )::before {
+  content: "";
+}
+@media (hover: hover) and (pointer: fine) {
+  :where(html[data-message-density="compact"])
+    .message:not(.messageHighlight):hover::before {
+    content: "";
+  }
+}
+/* An arrival cue replaces hover on its bubble rather than stacking on it. */
+.message:is([data-actions-revealed], [data-thread-open]):not(.messageHighlight)
+  > .messageBody
+  > .messageContent
+  .messageBubble:not([data-emoji-only], [data-diff-only]):not(
+    :has(> .text > table:only-child),
+    :has(> .text > table:first-child + .edited:last-child)
+  ) {
+  background: var(--surface-message-hover);
+}
+.message[data-own]:is([data-actions-revealed], [data-thread-open]):not(
+    .messageHighlight
+  )
+  > .messageBody
+  > .messageContent
+  .messageBubble:not([data-emoji-only], [data-diff-only]):not(
+    :has(> .text > table:only-child),
+    :has(> .text > table:first-child + .edited:last-child)
+  ) {
+  background: var(--surface-message-own-hover);
+}
+.message[data-layout="continuation"] .messageBubble {
+  margin-top: 0;
+}
+
+.message[data-stack-previous] .messageBubble {
+  margin-top: 0;
+}
+
+.messagePayload {
+  min-width: 0;
+  width: fit-content;
+  max-width: 100%;
+}
+
+/* A wide byline must not pull a short own bubble away from its avatar. */
+.message[data-viewer-message] :is(.messagePayload, .messageBubble) {
+  margin-inline-start: auto;
+}
+
+/* Percentage-sized media needs a definite available width, unlike text bubbles. */
+.messagePayload[data-attachments] {
+  width: 100%;
+}
+
+/* Keep sent and received avatars close to their message in every layout. */
+.messageAvatar {
+  user-select: none;
+  position: absolute;
+  bottom: 0;
+  right: calc(100% + var(--space-1));
+  display: flex;
+}
+/* A flat list's avatar centres on the byline and first message line. */
+:where(html[data-message-density="compact"]) .message .messageAvatar {
+  top: calc(var(--text-message) * var(--text-message--line-height));
+  translate: 0 -50%;
+  bottom: auto;
+  right: calc(100% + var(--space-2) + var(--space-half));
+}
+.continuationTime {
+  @apply text-caption;
+  position: absolute;
+  inset-inline-end: calc(100% + var(--space-2) + var(--space-half));
+  inset-block-start: calc(
+    (
+      var(--text-message) *
+      var(--text-message--line-height) -
+      var(--text-caption) *
+      var(--text-caption--line-height)
+    ) /
+    2
+  );
+  width: max-content;
+  color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.message[data-viewer-message] .messageAvatar {
+  right: auto;
+  left: calc(100% + var(--space-1));
+}
+.messageBubble > :is(.text, .plainText) {
+  margin: 0;
+}
+/* Links take the bubble's paired link ink; mentions keep their own tint. */
+.messageBubble .text a:not([data-solo-link]) {
+  --link-text: var(--message-link);
+  --link-hover: transparent;
+  --link-focus: currentColor;
+  color: var(--message-link);
+  background: transparent;
+}
+.messageBubble .text [data-mention-kind] {
+  font-weight: var(--type-weight-medium);
+  padding-inline: var(--space-1h);
+}
+.messageBubble .text :is(pre, .codeBlock, table) {
+  border-radius: var(--message-inner-radius);
+  background: var(--surface-panel);
+  color: var(--text-standard);
+  /* Neutral inset surfaces keep their own link palette inside colored bubbles. */
+  --message-link: var(--text-link);
+  /* Neutral insets drop own-bubble mention and state icon pairing back to the
+     shared roles. */
+  --mention-fill: initial;
+  --mention-hover: initial;
+  --mention-text: initial;
+  --message-icon-subtle: initial;
+  --message-icon-success: initial;
+  --message-icon-categorical-purple: initial;
+}
+.messageContent {
+  position: relative;
+  min-width: 0;
+}
+.messageAttachments {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-half);
+  margin-top: var(--space-half);
+  min-width: 0;
+}
+.message:is([data-layout="continuation"], [data-stack-previous])
+  .messageAttachments:first-child {
+  margin-top: 0;
+}
+.messageAttachments .attachmentImage {
+  margin-block: 0;
+}
+.messageAttachments > * {
+  max-width: 100%;
+  margin-block: 0;
+}
+.messageAttachments[data-solo-cards] + .messageBubble {
+  margin-top: var(--space-half);
+}
+.messageAttachments .imageUnavailable {
+  border-radius: calc(var(--radius-panel) - var(--space-2));
+}
+
+.messageBubble[data-own] {
+  --selection-fill: var(--surface-text-selection-own);
+  --selection-text: var(--text-on-selection-own);
+  color: var(--text-message-own);
+  background: var(--surface-message-own);
+  --message-link: var(--text-message-link-own);
+  --mention-fill: var(--affordance-mention-own);
+  --mention-hover: var(--affordance-mention-own-hover);
+  --mention-text: var(--text-mention-own);
+  /* Only reactions on your bubble take its ink and overlay. Reactions outside
+     it, under an emoji-only message, or under a table-only one, keep the panel's. */
+  --reaction-surface: var(--affordance-reaction-own);
+  --reaction-ink: var(--text-message-own);
+  --reaction-self-surface: var(--affordance-reaction-self-own);
+  --reaction-self-ink: var(--text-reaction-self-own);
+  /* State icons inside the bubble take their -own pair: the link ink at Buzzin’. */
+  --message-icon-subtle: var(--icon-subtle-own);
+  --message-metadata: var(--text-metadata-own);
+  --message-icon-success: var(--icon-success-own);
+  --message-icon-categorical-purple: var(--icon-categorical-purple-own);
+}
+/* Neutral content and unboxed renderers keep selection paired with their surface. */
+.messageBubble[data-emoji-only],
+.messageBubble[data-diff-only],
+.messageBubble .text :is(code, pre, .codeBlock, table),
+.messageBubble .spoiler[data-revealed="true"] {
+  --selection-fill: var(--surface-text-selection);
+  --selection-text: var(--text-on-selection);
+}
+.messageBubble[data-emoji-only] {
+  background: transparent;
+  color: var(--text-standard);
+  --message-link: var(--text-link);
+  --message-metadata: initial;
+}
+
+.messageBubble[data-own] .text blockquote {
+  color: inherit;
+  border-color: currentColor;
+}
+.messageBubble[data-own] .text :is(code, pre, .codeBlock) {
+  color: var(--text-standard);
+}
+.messageBubble[data-own] .spoilerMask {
+  color: inherit;
+}
+.messageBubble[data-own]
+  :is(
+    .spoilerMask:hover,
+    .spoilerMask:focus-visible,
+    .spoiler[data-revealed="true"]
+  ) {
+  /* Revealed content uses the same neutral inset as code and tables. */
+  background: var(--surface-panel);
+  color: var(--text-standard);
+  --message-link: var(--text-link);
+  /* Neutral insets drop own-bubble mention and state icon pairing back to the
+     shared roles. */
+  --mention-fill: initial;
+  --mention-hover: initial;
+  --mention-text: initial;
+  --message-icon-subtle: initial;
+  --message-icon-success: initial;
+  --message-icon-categorical-purple: initial;
+}
+
+.threadAvatar:nth-child(1) {
+  z-index: 3;
+}
+.threadAvatar:nth-child(2) {
+  z-index: 2;
+}
+.threadAvatar:nth-child(3) {
+  z-index: 1;
+}
+
+.message[data-layout="timeline"] {
+  padding-block: var(--space-2);
+}
+:where(html[data-message-density="compact"]) .message[data-layout="timeline"] {
+  /* Keep the 12px group rhythm centered around a single-line message. */
+  padding-block: calc(var(--space-1) + var(--space-half));
+}
+.message[data-stack-next] {
+  padding-bottom: 0;
+}
+.message[data-stack-previous] {
+  padding-top: var(--space-half);
+}
+/* A flat list keeps 8px between stacked rows, such as one author's run, so
+   each reads as its own message rather than a wrapped line of the last. */
+:where(html[data-message-density="compact"]) .message[data-stack-next] {
+  padding-bottom: var(--space-1);
+}
+:where(html[data-message-density="compact"]) .message[data-stack-previous] {
+  padding-top: var(--space-1);
+}
+.message .byline {
+  padding-inline-start: var(--space-4);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+.message .delivery {
+  padding-inline-start: var(--space-4);
+}
+.message .reactions {
+  margin-inline-start: var(--space-2);
+  max-width: calc(100% - var(--space-2));
+}
+:where(html[data-message-density="compact"]) .message .reactions {
+  margin-inline-start: 0;
+  max-width: 100%;
+}
+.message .messageBubble > .reactions {
+  margin: var(--space-2) 0 0;
+  margin-inline-start: calc(-1 * var(--space-2));
+  /* Short prose still leaves room for a counted reaction, gap, and add control. */
+  min-inline-size: calc(3 * var(--size-control-sm) + var(--space-1));
+  max-width: calc(100% + 2 * var(--space-2));
+  border: 0;
+}
+.messageBubble:has(> .reactions:is([data-populated], .reactionFallback)) {
+  border-end-start-radius: calc(var(--size-control-sm) / 2 + var(--space-2));
+  border-end-end-radius: calc(var(--size-control-sm) / 2 + var(--space-2));
+}
+.message
+  .messageBubble
+  > .reactions:has(> .inlineReactionTool:not(:empty)):has(
+    > .reactionItem:first-child:nth-last-child(2)
+  ) {
+  min-inline-size: max-content;
+  flex-wrap: nowrap;
+}
+.message .messageBubble > .reactions:empty {
+  margin: 0;
+  min-inline-size: 0;
+}
+
+/* Compact is a flat list: no bubble surface, the avatar beside the byline
+   that starts each group, and metadata aligned with the prose. MessageRow
+   places that avatar and leaves every row unaligned and unpainted as own. */
+:where(html[data-message-density="compact"])
+  .message:has(> .messageGutter)
+  > .messageBody {
+  max-width: none;
+}
+:where(html[data-message-density="compact"])
+  .message
+  :is(.byline, .delivery, .sentFromThread) {
+  padding-inline-start: 0;
+}
+:where(html[data-message-density="compact"]) .message .byline {
+  @apply text-message;
+}
+:where(html[data-message-density="compact"]) .message .byline time {
+  @apply text-caption;
+}
+:where(html[data-message-density="compact"]) .message .continuationTime {
+  opacity: 0;
+  pointer-events: none;
+}
+:where(html[data-message-density="compact"])
+  .message:is(:hover, :focus-within, [data-actions-revealed])
+  .continuationTime {
+  opacity: 1;
+  pointer-events: auto;
+}
+:where(html[data-message-density="compact"]) .message .author {
+  font-weight: var(--type-weight-medium);
+}
+:where(html[data-message-density="compact"])
+  .messageBubble
+  .text
+  [data-mention-kind] {
+  padding-inline-start: var(--space-half);
+}
+:where(html[data-message-density="compact"])
+  .message
+  .messageBubble
+  > .reactions {
+  margin: var(--space-half) 0 0;
+  min-inline-size: 0;
+  max-width: 100%;
+}
+/* The summary's own inset puts its first participant on the prose edge. */
+:where(html[data-message-density="compact"])
+  .messageBody
+  :is([data-thread-summary], [data-reply-connector]) {
+  margin-inline-start: calc(-1 * var(--space-1));
+  max-width: none;
+}
+:where(html[data-message-density="compact"])
+  .messageBody
+  [data-reply-connector]::before {
+  content: none;
+}
+
+/* Outgoing metadata follows the bubble edge, even when media widens its body. */
+.message[data-viewer-message] > .messageBody > .messageContent .byline,
+.message[data-viewer-message] > .messageBody > .delivery {
+  justify-content: flex-end;
+  padding-inline: 0 var(--space-4);
+  text-align: end;
+}
+.message[data-viewer-message] > .messageBody > .messageContent .sentFromThread {
+  padding-inline: 0 var(--space-4);
+  text-align: end;
+}
+.message[data-viewer-message] > .messageBody > .reactions {
+  align-self: flex-end;
+  margin-inline: 0 var(--space-2);
+}
+.message[data-viewer-message] > .messageBody > [data-message-activity] {
+  align-self: flex-end;
+}
+.message[data-viewer-message] > .messageBody > [data-thread-summary] {
+  align-self: flex-end;
+  margin-inline: 0 var(--space-3);
+}
+.message[data-viewer-message] > .messageBody > [data-reply-connector] {
+  margin-inline-end: calc(var(--space-4) + var(--space-3));
+}
+.message[data-viewer-message] > .messageBody > [data-reply-connector]::before {
+  inset-inline-start: auto;
+  inset-inline-end: calc(0px - var(--space-3));
+  border-inline-start: 0;
+  border-inline-end: 2px solid var(--border-message-thread);
+  border-end-start-radius: 0;
+  border-end-end-radius: var(--radius-control);
+}
+.message[data-viewer-message]
+  > .messageBody
+  > .messageContent
+  :is(.messageAttachments, .imageList:not(.imageGrid)) {
+  align-items: flex-end;
+}
+
+.text pre {
+  text-wrap-style: auto;
+}
+
+.messageBubble[data-own] .text :is(h1, h2, h3, h4, h5, h6) {
+  color: inherit;
+}
+.messageBubble[data-own] .text th {
+  color: var(--text-standard);
+}
+
+.messageAttachments :is(.imageList, .fileGroup) {
+  gap: var(--space-half);
+}
+
+/* Keep focus-ring clearance inside the scrollport without insetting the tiles. */
+.messageAttachments .imageList {
+  margin: calc(-1 * var(--space-1));
+}
+
+.composerActions[hidden] {
+  display: none;
+}
+
+/* Agent activity shares the conversation measure with compact, content-sized rows. */
+.activityDisclosure {
+  width: min(100%, var(--timeline-measure));
+  margin-inline: auto;
+  padding-block: 0;
+}
+.newMessages {
+  width: min(100%, var(--timeline-measure));
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-2) auto;
+  color: var(--text-subtle);
+  @apply text-caption;
+}
+.newMessages::before,
+.newMessages::after {
+  content: "";
+  height: 1px;
+  min-width: 0;
+  flex: 1;
+  background: var(--border-standard);
+}
+.activityExpansionRoot {
+  display: contents;
+}
+.activityExpansion {
+  display: grid;
+  grid-template-rows: minmax(var(--activity-reveal-min, 0px), 1fr);
+}
+.activityExpansionContent {
+  min-height: 0;
+  overflow: clip;
+}
+.activityExpansion:is([data-starting-style], [data-ending-style]) {
+  grid-template-rows: minmax(var(--activity-reveal-min, 0px), 0fr);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .activityExpansion {
+    transition: grid-template-rows var(--duration-settle) var(--easing-enter);
+  }
+}
+.audienceRow {
+  position: relative;
+  --activity-avatar-size: var(--size-control-sm);
+  --activity-gap: var(--space-2);
+  --message-side-space: calc(var(--activity-avatar-size) + var(--activity-gap));
+  container: audience-row / inline-size;
+  width: min(100%, var(--timeline-measure));
+  margin-inline: auto;
+  padding-block: var(--space-half) 0;
+}
+:where(html[data-message-density="compact"]) .audienceRow {
+  padding-block: calc(var(--space-1) + var(--space-half));
+}
+.audienceRow[data-layout="timeline"],
+.feed .audienceRow[data-layout="continuation"] {
+  --activity-avatar-size: var(--size-control);
+  --activity-gap: var(--space-3);
+}
+.audienceRow[data-stack-next] {
+  padding-block-end: 0;
+}
+.audienceRow[data-stack-previous] {
+  padding-block-start: var(--space-half);
+}
+.audienceLine {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  inline-size: fit-content;
+  max-inline-size: calc(100% - var(--space-3));
+  align-self: flex-start;
+  margin-inline-start: var(--space-3);
+  min-inline-size: 0;
+  padding: var(--space-1) var(--space-1h) var(--space-1) var(--space-1);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  cursor: pointer;
+  color: var(--text-standard);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  font-weight: var(--type-weight-regular);
+  text-align: start;
+}
+:where(html[data-message-density="compact"]) .audienceLine {
+  padding-inline: var(--space-2);
+}
+html[data-keyboard-navigation] .audienceEntry:has(.audienceLine:focus-visible) {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+.audienceEntry {
+  position: relative;
+  font-size: var(--text-body-sm);
+  box-sizing: border-box;
+  padding-inline-start: var(--message-side-space);
+  /* Match the message body reservation and its prose bubble's reading measure. */
+  max-inline-size: min(
+    100%,
+    calc(
+      var(--message-side-space) +
+      min(
+        85%,
+        46rem,
+        max(60%, calc(100% - 2 * var(--message-side-space) - var(--space-4))),
+        calc(60ch + 2 * var(--space-4))
+      )
+    )
+  );
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  border-radius: var(--radius-control);
+}
+/* The detail replaces the preview in the same text column, with the avatar
+   aligned to the parent bubble's text inset throughout expansion. */
+.audienceRow:has(.audienceBody) .audienceEntry {
+  display: grid;
+  grid-template-columns: calc(
+      var(--space-3) +
+      var(--space-1) +
+      1.5rem +
+      var(--space-2)
+    ) minmax(0, 1fr);
+  align-items: start;
+  cursor: pointer;
+}
+.audienceRow:has(.audienceBody) .audienceLine {
+  grid-area: 1 / 1;
+  inline-size: calc(1.5rem + var(--space-1) + var(--space-1h));
+}
+.audienceRow[data-message-notice] .audienceEntry {
+  display: flex;
+  align-items: stretch;
+  padding-inline-start: 0;
+}
+.audienceRow[data-message-notice] .audienceLine {
+  inline-size: fit-content;
+}
+.audiencePanel {
+  grid-area: 1 / 2;
+  min-inline-size: 0;
+}
+.audienceRow[data-message-notice] .audiencePanel {
+  margin-inline-start: calc(
+    var(--space-3) +
+    var(--space-1) +
+    var(--space-6) +
+    var(--space-2)
+  );
+}
+/* Base UI measures the full text; the collapsed endpoint is one avatar row. */
+.audienceBody {
+  box-sizing: border-box;
+  height: var(--collapsible-panel-height);
+  min-height: calc(var(--space-6) + 2 * var(--space-1));
+  overflow: clip;
+  color: var(--text-standard);
+}
+.audienceBody:is([data-starting-style], [data-ending-style]) {
+  height: calc(var(--space-6) + 2 * var(--space-1));
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-keyboard-navigation]) .audienceBody {
+    transition: height var(--duration-state) var(--easing-enter);
+  }
+}
+.audienceContent {
+  /* Preserve the preview baseline: its line is centered in a 24px avatar. */
+  padding: calc(
+      var(--space-1) +
+      (
+        var(--space-6) -
+        var(--text-caption) *
+        var(--text-caption--line-height)
+      ) /
+      2
+    )
+    var(--space-1h) var(--space-1) 0;
+  color: var(--text-standard);
+}
+.audienceBody .message[data-layout="continuation"] {
+  width: 100%;
+  margin: 0;
+  padding-block: 0;
+  padding-inline-end: var(--space-1);
+}
+.audienceBody .message[data-layout="continuation"] .text {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+.audienceBody .message[data-layout="continuation"] .messageGutter {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  /* Activity has no bubble padding for the toolbar to overlap. */
+  .audienceBody .messageActions {
+    scroll-margin-block-start: 0;
+  }
+}
+.audienceAvatar {
+  display: grid;
+  flex: none;
+  inline-size: var(--space-4);
+  block-size: var(--space-4);
+}
+.audiencePreviewText {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.audienceRow:has(.audienceBody) .audiencePreviewText {
+  display: none;
+}
+.audienceLine:hover,
+.audienceEntry:where([data-thread-open]):not(.messageHighlight)
+  > .audienceLine {
+  background: var(--affordance-subtle-hover);
+}
+
+/* Arriving at a message, by link, search or returning from its thread,
+   briefly marks it. A filled bubble takes a see-through layer, chosen like its
+   chips, so they stay readable on top. A row without one (membership lines,
+   emoji, attachments, tables, diffs) is washed instead; the wash extends into
+   the feed's inset without changing the row's layout box. */
+.messageHighlight {
+  isolation: isolate;
+}
+.messageHighlight:not(
+  :has(
+    > .messageBody
+      > .messageContent
+      .messageBubble:not([data-emoji-only], [data-diff-only]):not(
+        :has(> .text > table:only-child),
+        :has(> .text > table:first-child + .edited:last-child)
+      )
+  )
+)::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline: calc(-1 * var(--space-2));
+  z-index: -1;
+  border-radius: var(--radius-row);
+  background: var(--surface-message-highlight);
+  pointer-events: none;
+  animation: message-highlight calc(var(--duration-settle) * 10) ease-out both;
+}
+/* The pending response and a recorded step share a normal message line box. */
+.message[data-agent-response-preview] .messageBubble {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-standard);
+  font-size: var(--text-message);
+  line-height: var(--text-message--line-height);
+  letter-spacing: var(--text-message--letter-spacing);
+  font-weight: var(--text-message--font-weight);
+}
+
+:where(html[data-message-density="compact"])
+  .message[data-agent-response-preview]
+  .messageBubble {
+  border-radius: calc(var(--radius-chip) - var(--space-1));
+}
+
+.messageHighlight > .messageBody > .messageContent .messageBubble {
+  isolation: isolate;
+}
+.messageHighlight
+  > .messageBody
+  > .messageContent
+  .messageBubble:not([data-emoji-only], [data-diff-only]):not(
+    :has(> .text > table:only-child),
+    :has(> .text > table:first-child + .edited:last-child)
+  )::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--affordance-message-highlight);
+  pointer-events: none;
+  animation: message-highlight calc(var(--duration-settle) * 10) ease-out both;
+}
+.messageHighlight
+  > .messageBody
+  > .messageContent
+  .messageBubble[data-own]::after {
+  background: var(--affordance-message-own-highlight);
+}
+/* Held about a second so it reads as intentional, then a slow fade. */
+@keyframes message-highlight {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .messageHighlight::after,
+  .messageHighlight .messageBubble::after {
+    animation-timing-function: steps(1, end);
+  }
+}
+
+/* A keyboard-selected message holds the same wash steady, ringed with the
+   focus colour, without changing the row's layout box. */
+html[data-keyboard-navigation] .message:focus-visible {
+  outline: none;
+  isolation: isolate;
+}
+html[data-keyboard-navigation] .message:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline: calc(-1 * var(--space-2));
+  z-index: -1;
+  border-radius: var(--radius-row);
+  background: var(--surface-message-highlight);
+  box-shadow: inset 0 0 0 2px var(--border-focus);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  html[data-keyboard-navigation] .message:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
+
+[data-attachment-drop-zone] {
+  position: relative;
+}
+.fileDropOverlay {
+  position: absolute;
+  inset: var(--space-2);
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 2px dashed var(--border-focus);
+  border-radius: var(--radius-panel);
+  background: var(--surface-panel);
+  color: var(--text-standard);
+  font-size: var(--text-label);
+  font-weight: var(--text-label--font-weight);
+  line-height: var(--text-label--line-height);
+  letter-spacing: var(--text-label--letter-spacing);
+  text-align: center;
+  opacity: 0.95;
+  pointer-events: none;
+}
+
+.draftMediaSlide {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.draftMediaContent {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Keyboard users can read a grouped message's time without opening a popup. */
+.keyboardMessageTime {
+  display: none;
+  user-select: none;
+}
+html[data-keyboard-navigation]
+  .messageActions:focus-within
+  .keyboardMessageTime {
+  @apply text-caption;
+  display: inline-block;
+  color: var(--text-subtle);
+  padding-inline: var(--space-2);
+  white-space: nowrap;
+}
+
+/* A standalone renderer already owns its surface. Mixed prose keeps its bubble. */
+.messageBubble[data-diff-only],
+.messageBubble:has(> .text > table:only-child),
+.messageBubble:has(> .text > table:first-child + .edited:last-child) {
+  padding: 0;
+  background: transparent;
+  color: var(--text-standard);
+  --message-link: var(--text-link);
+  /* A table's reactions stay in the bubble, which is now see-through, so they
+     sit on the panel and drop your bubble's pairing. */
+  --reaction-surface: initial;
+  --reaction-ink: initial;
+  --reaction-self-surface: initial;
+  --reaction-self-ink: initial;
+  /* An edited marker there sits on the panel too. */
+  --message-metadata: initial;
+}
+/* Unboxed renderers have no inner gutter for the reaction strip to outdent. */
+.message .messageBubble[data-diff-only] > .reactions,
+.message .messageBubble:has(> .text > table:only-child) > .reactions,
+.message
+  .messageBubble:has(> .text > table:first-child + .edited:last-child)
+  > .reactions {
+  margin-inline-start: 0;
+  max-width: 100%;
+}
+.workflowAttribution {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.composerSoloCards {
+  container-type: inline-size;
+  container-name: message-row;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.composerSoloCard {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.composerSoloCardContent {
+  min-width: 0;
+  max-width: calc(100% - var(--size-control));
+}
+
+html[data-keyboard-navigation] .activityExpansion {
+  transition: none;
+}
+
+.audienceLine[data-collapse] {
+  color: var(--text-subtle);
+}
+
+/* Extend the native button hit target, keeping its painted surface content-sized. */
+.audienceRow[data-collapse] > .audienceEntry,
+.audienceLine[data-collapse] {
+  position: static;
+}
+.audienceLine[data-collapse]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+}
+
+/* Standalone activity uses the normal incoming identity and bubble geometry. */
+.standaloneActivity .audienceRow {
+  container-type: normal;
+  width: auto;
+  margin: 0;
+  padding: 0;
+}
+.standaloneActivity .audienceRow .audienceEntry {
+  padding-inline-start: 0;
+  max-inline-size: 100%;
+  display: block;
+}
+.standaloneActivity .audienceRow .audienceLine {
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  min-height: calc(var(--text-message) * var(--text-message--line-height));
+}
+.standaloneActivity .audienceRow .audiencePreviewText {
+  display: block;
+}
+.containedActivityHistory .audienceRow .audienceEntry {
+  max-inline-size: 100%;
+  padding-inline-start: 0;
+}
+.standaloneActivity .audienceRow[data-open] .audienceEntry {
+  display: flex;
+}
+.containedActivityHistory .audienceRow .audienceLine {
+  margin: 0;
+  padding: 0;
+  align-items: flex-start;
+}
+.standaloneActivity .audienceRow[data-open] .audienceLine {
+  order: 1;
+  color: var(--text-subtle);
+}
+.standaloneActivity .audienceBody .message[data-layout="continuation"] {
+  container-type: normal;
+  padding-inline-end: 0;
+}
+
+.standaloneActivity .audienceBody {
+  min-height: calc(var(--text-message) * var(--text-message--line-height));
+}
+.standaloneActivity
+  .audienceBody:is([data-starting-style], [data-ending-style]) {
+  height: calc(var(--text-message) * var(--text-message--line-height));
+}
+.standaloneActivity .audienceContent {
+  padding: 0;
+}
+.standaloneActivity .audienceBody .message[data-layout="continuation"] .text {
+  font-size: var(--text-message);
+  line-height: var(--text-message--line-height);
+  letter-spacing: var(--text-message--letter-spacing);
+  font-weight: var(--text-message--font-weight);
+}
+
+.audienceRow[data-message-notice][data-viewer-message] .audienceEntry {
+  inline-size: fit-content;
+  max-inline-size: calc(100% - var(--size-control-sm) - var(--activity-gap));
+  margin-inline-start: auto;
+  margin-inline-end: calc(var(--size-control-sm) + var(--activity-gap));
+}
+.audienceRow[data-message-notice][data-viewer-message] .audienceLine {
+  align-self: flex-end;
+  max-inline-size: 100%;
+  margin-inline-start: 0;
+}
+
+/* Keep a working team inside the same footprint as one message avatar. */
+.agentAvatarGroup {
+  position: relative;
+  display: block;
+  width: 2.5rem;
+  height: 2.5rem;
+}
+.message:not([data-layout="timeline"]) .agentAvatarGroup {
+  width: 2rem;
+  height: 2rem;
+}
+:where(html[data-message-density="compact"])
+  .message[data-layout]
+  .agentAvatarGroup {
+  width: var(--size-control-sm);
+  height: var(--size-control-sm);
+}
+.agentAvatarGroupItem {
+  position: absolute;
+  inset: 0;
+  transform-origin: top left;
+  transform: scale(1);
+  opacity: 1;
+  transition:
+    transform var(--duration-state) var(--easing-settle),
+    opacity var(--duration-state) var(--easing-enter);
+}
+.agentAvatarGroup[data-count="2"] .agentAvatarGroupItem:first-child {
+  transform: scale(0.62);
+}
+.agentAvatarGroup[data-count="2"] .agentAvatarGroupItem:nth-child(2) {
+  transform: translate(38%, 38%) scale(0.62);
+}
+.agentAvatarGroup[data-count="3"] .agentAvatarGroupItem:first-child {
+  transform: translateX(22%) scale(0.56);
+}
+.agentAvatarGroup[data-count="3"] .agentAvatarGroupItem:nth-child(2) {
+  transform: translateY(44%) scale(0.56);
+}
+.agentAvatarGroup[data-count="3"] .agentAvatarGroupItem:nth-child(3) {
+  transform: translate(44%, 44%) scale(0.56);
+}
+@starting-style {
+  .agentAvatarGroup[data-count] .agentAvatarGroupItem:not(:first-child) {
+    opacity: 0;
+    transform: translate(22%, 22%) scale(0.52);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agentAvatarGroupItem {
+    transition: none;
+  }
+}
+
+.activityDisclosureIcon {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  color: var(--text-subtle);
+}
+.standaloneActivity[data-contained-history]
+  .audienceLine[data-collapse]::after {
+  display: none;
+}
+.containedActivityHistory {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-block-start: var(--space-3);
+}
+.containedActivityHistory .audienceRow .audiencePreviewText {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.containedActivityHistory .audienceRow:has(.audienceBody) .audienceEntry {
+  display: grid;
+  grid-template-columns: calc(var(--space-6) + var(--space-2)) minmax(0, 1fr);
+}
+
+/* A message interaction uses the bubble's type and inset, not control sizing. */
+.activityBubbleTrigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* The painted bubble and its interactive area must have the same bounds. */
+.messageBubble:has(> :is(.activityBubbleTrigger, .activityBubbleControls)) {
+  padding: 0;
+}
+:where(html[data-message-density="compact"])
+  .message[data-agent-response-preview]
+  .messageBubble:has(> :is(.activityBubbleTrigger, .activityBubbleControls)) {
+  @apply text-caption;
+  border-radius: var(--radius-capsule);
+  background: var(--reaction-surface, var(--affordance-reaction));
+  box-shadow: none;
+}
+.messageBubble > .activityBubbleTrigger,
+.activityBubbleControls > .activityBubbleTrigger {
+  width: 100%;
+  padding: var(--space-2) var(--space-4);
+  border-radius: inherit;
+}
+:where(html[data-message-density="compact"])
+  .messageBubble
+  > .activityBubbleTrigger,
+:where(html[data-message-density="compact"])
+  .activityBubbleControls
+  > .activityBubbleTrigger {
+  min-height: calc(var(--space-6) + var(--space-half));
+  padding: calc(var(--space-1) + var(--space-half) / 2)
+    calc(var(--space-1h) + var(--space-half) / 2);
+}
+
+.activityBubbleControls {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 100%;
+  border-radius: inherit;
+}
+.activityBubbleControls > .activityBubbleTrigger {
+  min-width: 0;
+  flex: 1;
+  align-self: stretch;
+}
+
+/* Activity interactions paint their shared bubble, never a second pill inside it. */
+.message[data-agent-response-preview] .audienceLine:hover {
+  background: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .message[data-agent-response-preview] .messageBubble:hover {
+    background: var(--affordance-subtle-hover);
+  }
+}
+
+/* Activity bubbles retain their aligned 24px identity column. */
+.standaloneActivity .audienceAvatar {
+  inline-size: var(--space-6);
+  block-size: var(--space-6);
+}
+
+.activityGroupHeader[data-expanded] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.messageBubble:has(
+  > .standaloneActivity > .activityGroupHeader[data-expanded]
+) {
+  padding: var(--space-4);
+}
+.standaloneActivity .activityGroupHeader[data-expanded] .audienceLine {
+  min-height: var(--size-control-sm);
+}
+.activityGroupHeader[data-expanded] > .audienceRow {
+  flex: 1;
+  min-width: 0;
+}
+.activityGroupHeader[data-expanded] > div:last-child {
+  flex-shrink: 0;
+}
+.agentNote {
+  margin: var(--space-1h) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}

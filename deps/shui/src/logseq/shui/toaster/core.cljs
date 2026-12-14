@@ -73,8 +73,7 @@
               (vec (remove #(= id (:id %)) pending-toasts))))
      (reset! *pending-toasts []))
    (when-let [{:keys [dismiss]} @*toast]
-     ;; dismiss all
-     (dismiss))))
+     (if id (dismiss id) (dismiss)))))
 
 (hsx/defc install-toaster
   []

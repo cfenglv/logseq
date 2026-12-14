@@ -463,18 +463,20 @@
 
 (defn <list-db []
   (if (electron-runtime?)
-    (if-let [repo (or @remote-repo (state/get-current-repo))]
-      (-> (p/let [client (<ensure-remote! repo)]
-            (protocol/<list-db client))
-          (p/catch (fn [err]
-                     (if (error/graph-absent-error? err)
-                       (do
-                         (log/warn :event :db-worker-list-graph-absent
-                                   :repo repo
-                                   :error err)
-                         [])
-                       (throw err)))))
-      (p/resolved []))
+    (<enqueue-ensure-remote!
+     (fn []
+       (if-let [repo (or @remote-repo (state/get-current-repo))]
+         (-> (p/let [client (<ensure-remote-impl! repo nil)]
+               (protocol/<list-db client))
+             (p/catch (fn [err]
+                        (if (error/graph-absent-error? err)
+                          (do
+                            (log/warn :event :db-worker-list-graph-absent
+                                      :repo repo
+                                      :error err)
+                            [])
+                          (throw err)))))
+         [])))
     (protocol/<list-db (get-impl))))
 
 (defn <unsafe-delete [repo]

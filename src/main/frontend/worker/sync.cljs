@@ -469,13 +469,14 @@
   (p/let [token (<resolve-ws-token)
           private? (navigation-sync/private-client? client)
           _ (when private? (navigation-sync/assert-active! client))
-          _ (if private?
-              (navigation-sync/<initialize! client token)
-              (sync-crypt/<adopt-graph-key-if-authorized! repo (:graph-id client)))
-          _ (when private? (navigation-sync/assert-active! client))
-          connected (connect! repo client url token)]
-    (reset! worker-state/*db-sync-client connected)
-    connected))
+          _ (when (identical? client @worker-state/*db-sync-client)
+              (if private?
+                (navigation-sync/<initialize! client token)
+                (sync-crypt/<adopt-graph-key-if-authorized! repo (:graph-id client))))]
+    ;; Stop or a graph switch can supersede this attempt while awaiting keys.
+    (when (identical? client @worker-state/*db-sync-client)
+      (when private? (navigation-sync/assert-active! client))
+      (reset! worker-state/*db-sync-client (connect! repo client url token)))))
 
 (defn initialize-private-navigation!
   "A new live scope uses the same init promise; offline recovery owns no new timer."
@@ -619,17 +620,17 @@
                       private? (= repo (:repo navigation-context))
                       connected (cond-> (assoc client :graph-id graph-id)
                                   private? (assoc :user-navigation/context (:identity navigation-context)))
-                      _ (when private? (reset! worker-state/*db-sync-client connected))
-                      _ (-> (<connect-attempt! repo connected url)
-                            (p/catch (fn [error]
-                                       (if private?
-                                         (handle-private-connect-error! repo connected url error)
-                                         (throw error)))))]
-                (when (or (not private?)
-                          (and (navigation-sync/active-client? connected)
-                               (:ws @worker-state/*db-sync-client)))
-                  (ensure-catch-up-pull-timer!))
-                (when-not private? (defer-repair-resume! repo))
+                      _ (reset! worker-state/*db-sync-client connected)
+                      active (-> (<connect-attempt! repo connected url)
+                                 (p/catch (fn [error]
+                                            (if private?
+                                              (handle-private-connect-error! repo connected url error)
+                                              (throw error)))))]
+                (when (and active (identical? active @worker-state/*db-sync-client))
+                  (when (or (not private?)
+                            (and (navigation-sync/active-client? connected) (:ws active)))
+                    (ensure-catch-up-pull-timer!))
+                  (when-not private? (defer-repair-resume! repo)))
                 nil))
              (p/finally
                (fn []

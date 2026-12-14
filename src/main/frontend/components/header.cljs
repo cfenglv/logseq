@@ -9,6 +9,7 @@
             [frontend.components.user-profile :as user-profile]
             [frontend.components.block.breadcrumb :as block-breadcrumb]
             [frontend.components.block.breadcrumb-model :as breadcrumb-model]
+            [frontend.components.buzz-workspace :as buzz-workspace]
             [frontend.components.email :as email-component]
             [frontend.components.export :as export]
             [frontend.components.page-menu :as page-menu]
@@ -619,6 +620,9 @@
 
        (when (util/electron?)
          (back-and-forward))
+
+       (when (buzz-workspace/workspace-ui?)
+         (buzz-workspace/contacts-button))
 
        (when-not (mobile-util/native-platform?)
          (new-block-mode))

@@ -1,0 +1,81 @@
+.link {
+  --link-text: var(--text-link);
+  --link-hover: var(--affordance-link-hover);
+  --link-focus: var(--border-focus);
+  padding: var(--space-half);
+  /* Keep hover padding outside the surrounding text's normal spacing. */
+  margin-inline: calc(-1 * var(--space-half));
+  border-radius: var(--radius-chip);
+  color: var(--link-text);
+  /* Chips set a resting fill here, so the hover rule below still wins. */
+  background: var(--link-fill, transparent);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.link:hover {
+  background: var(--link-hover);
+}
+
+html[data-keyboard-navigation] .link:focus-visible {
+  outline: 2px solid var(--link-focus);
+  outline-offset: 2px;
+}
+
+/* A mention is a person, not a destination: a quiet neutral chip. A mention
+   of you takes the strong pairing instead. Hosts with their own pairing (own
+   bubbles) set the --mention-* trio, which wins over both.
+   Channel hosts reset ordinary buttons, so the color is restated here. */
+[data-mention-kind].link {
+  border-radius: var(--radius-pill);
+  text-decoration: none;
+  --link-text: var(--mention-text, var(--text-mention));
+  --link-hover: var(--mention-hover, var(--affordance-mention-hover));
+  /* A resting fill must not swallow the neighbouring word spaces, so the chip
+     takes its own inline room instead of the link's hover-only overhang. */
+  padding-inline: var(--space-chip-inset);
+  margin-inline: 0;
+  --link-fill: var(--mention-fill, var(--affordance-mention));
+  color: var(--link-text);
+}
+[data-mention-kind][data-mention-self].link {
+  --link-text: var(--mention-text, var(--text-mention-self));
+  --link-hover: var(--mention-hover, var(--affordance-mention-self-hover));
+  --link-fill: var(--mention-fill, var(--affordance-mention-self));
+}
+
+.icon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: calc(var(--space-half) * 1.5);
+  vertical-align: -0.125em;
+}
+
+.lead {
+  white-space: nowrap;
+}
+
+/* Flush against the name, as a channel's hash reads as part of it. */
+.icon.flush,
+[data-mention-kind] .icon {
+  margin-right: 0;
+}
+
+/* A hash meets the right of its box only at its bars' ends, where a lock's
+   body or a chat bubble's curve fills it, so a small gap makes the space
+   before the name look the same. */
+.icon.snug {
+  margin-right: var(--space-half);
+}
+
+button.link {
+  border: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  /* Inline anchors paint around the font box, without the prose line leading. */
+  line-height: normal;
+  cursor: pointer;
+}

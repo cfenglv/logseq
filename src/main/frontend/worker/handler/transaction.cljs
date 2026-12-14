@@ -18,6 +18,7 @@
    [logseq.db.frontend.literature :as literature]
    [logseq.outliner.input :as outliner-input]
    [logseq.outliner.op :as outliner-op]
+   [logseq.outliner.page :as outliner-page]
    [logseq.outliner.recycle :as outliner-recycle]))
 
 (def ^:private recycle-gc-kv :logseq.kv/recycle-last-gc-at)
@@ -287,6 +288,24 @@
                                     {:persist-op? true :gen-undo-ops? true}))
             (assoc (dissoc plan :ops) :status (if dry-run? :planned result-status)))
           (dissoc plan :ops))))))
+
+(def-thread-api :thread-api/workspace-preview-literature-destination
+  [repo title record]
+  (let [db @(worker-state/get-datascript-conn repo)
+        {:keys [tx-data page-uuid]} (outliner-page/create db title {})
+        preview-db (if (seq tx-data) (d/db-with db tx-data) db)]
+    (dissoc (literature/build-import-paper-plan preview-db page-uuid record) :ops :tx-data)))
+
+(def-thread-api :thread-api/workspace-preview-pdf-link
+  [repo asset-uuid paper-uuid]
+  (let [db @(worker-state/get-datascript-conn repo)
+        result (literature/build-link-pdf-plan db asset-uuid paper-uuid)
+        owner (literature/find-paper-by-asset db asset-uuid)]
+    (if (= :target-paper-unavailable (:reason result))
+      (if (contains? #{:found :conflict} (:status owner))
+        {:status :blocked :reason :asset-already-owned}
+        {:status :ready})
+      (select-keys result [:status :reason]))))
 
 (def-thread-api :thread-api/literature-import-paper
   [repo destination-page-uuid record dry-run?]

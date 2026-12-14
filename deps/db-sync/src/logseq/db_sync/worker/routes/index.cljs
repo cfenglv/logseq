@@ -5,6 +5,9 @@
   [["/admin"
     ["/graphs/:graph-id" {:methods {"DELETE" :admin-graphs/delete}}]]
 
+   ["/chat/identity" {:methods {"POST" :chat/identity}}]
+   ["/chat/graphs/:graph-id/directory" {:methods {"GET" :chat/directory}}]
+
    ["/user/profile" {:methods {"GET" :user-profile/get
                                "PUT" :user-profile/save}}]
 

@@ -275,8 +275,11 @@
                              (p/then (fn [result] [:resolved result]))
                              (p/catch (fn [reason] [:rejected reason]))))]
            (state/set-state! :rtc/uploading? false)
+           (state/set-state! :rtc/managed-key-capability nil)
            (reset! state/*db-worker
                    (fn [op & _args]
+                     (when (= :thread-api/db-sync-upload-graph op)
+                       (swap! continued-calls conj :upload))
                      (if (contains? #{:thread-api/db-sync-create-remote-graph
                                       :thread-api/db-sync-upload-graph}
                                     op)
@@ -296,7 +299,7 @@
                          (is (every? #(= :db-sync/invalid-e2ee-password
                                          (:code (ex-data (second %))))
                                      results))
-                         (is (empty? @continued-calls))
+                         (is (= [:refresh :upload] @continued-calls))
                          (finish-async-test! done)))
                (p/catch (fn [failure]
                           (is false (str failure))
@@ -308,9 +311,10 @@
 (deftest rtc-upload-graph-creates-remote-graph-as-not-ready-test
   (async done
          (let [upload-calls (atom [])
-               refresh-calls (atom 0)
+               refresh-calls (atom [])
                start-calls (atom [])
                state-prev (state/get-state)]
+           (state/set-state! :rtc/managed-key-capability nil)
            (state/set-auth-id-token "id-token-1")
            (state/set-auth-access-token "access-token-1")
            (state/set-auth-refresh-token "refresh-token-1")
@@ -322,7 +326,7 @@
                                                          (swap! upload-calls conj args)
                                                          (p/resolved :ok))
                                db-sync/<get-remote-graphs (fn []
-                                                            (swap! refresh-calls inc)
+                                                            (swap! refresh-calls conj (count @upload-calls))
                                                             (p/resolved []))
                                db-sync/<rtc-start! (fn [repo & _]
                                                      (swap! start-calls conj repo)
@@ -336,7 +340,7 @@
                                 (:auth/refresh-token (second (first @upload-calls)))))
                          (is (= [:thread-api/db-sync-upload-graph "logseq_db_demo"]
                                 (second @upload-calls)))
-                         (is (= 1 @refresh-calls))
+                         (is (= [0 2] @refresh-calls))
                          (is (= ["logseq_db_demo"] @start-calls))
                          (finish-async-test! done)))
                (p/catch (fn [e]
@@ -544,10 +548,16 @@
                                       :auth/refresh-token "refresh-token"
                                       :user/info {:sub "user-1"}
                                       :config {:a 1}
+                                      :auth/graph-session "session"
+                                      :rtc/managed-key-capability ["session" true]
                                       :rtc/uploading? false
                                       :rtc/loading-graphs? false))
            (-> (p/with-redefs [user-handler/<ensure-id&access-token! (fn [] (p/resolved true))
+                               db-sync/http-base (constantly "https://sync.example.invalid")
+                               user-handler/user-uuid (constantly "user-1")
                                state/get-rtc-graphs (fn [] [{:url "demo-graph"
+                                                             :GraphUUID "graph-1"
+                                                             :managed-key? true
                                                              :graph-ready-for-use? true}])
                                state/<invoke-db-worker (fn [& args]
                                                          (swap! calls conj args)
@@ -561,6 +571,7 @@
                                           :auth/access-token "access-token"
                                           :auth/refresh-token "refresh-token"
                                           :auth/oauth-token-url nil
+                                          :rtc/graph-key-policies {["https://sync.example.invalid" "user-1"] {"graph-1" :managed}}
                                           :user/info {:sub "user-1"}}
                                    (seq config/OAUTH-DOMAIN)
                                    (assoc :auth/oauth-domain config/OAUTH-DOMAIN)

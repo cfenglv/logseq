@@ -258,7 +258,7 @@
              (ui/render-keyboard-shortcut (shortcut-dh/gen-shortcut-seq :ui/toggle-document-mode)
                                           :shortcut-id :ui/toggle-document-mode)]])]]]]])))
 
-(def help-menu-items
+(defn- help-menu-items []
   [{:title (t :help/handbook) :icon "book-2" :on-click #(handbooks/toggle-handbooks)}
    {:title (t :help.shortcuts/label) :icon "command" :on-click #(state/sidebar-add-block! (state/get-current-repo) "shortcut-settings" :shortcut-settings)}
    {:title (t :help/docs) :icon "help" :href "https://docs.logseq.com/"}
@@ -272,69 +272,41 @@
    :hr
    {:title (t :help/release-notes) :icon "asterisk" :href "https://docs.logseq.com/#/page/changelog"}])
 
-(hsx/defc help-menu-popup
-  []
-  (hooks/use-effect!
-   (fn []
-     (state/set-state! :ui/handbooks-open? false))
-   [])
-
-  (hooks/use-effect!
-   (fn []
-     (let [h (fn [^js e]
-               (when-not (some-> (.-target e)
-                                  (.closest ".cp__sidebar-help-btn, .cp__sidebar-help-menu-popup"))
-                 (state/set-state! :ui/help-open? false)))]
-       (.addEventListener js/document.body "click" h)
-       #(.removeEventListener js/document.body "click" h)))
-   [])
-
-  [:div.cp__sidebar-help-menu-popup
-   [:div.list-wrap
-    (for [[idx {:keys [title icon href on-click] :as item}] (medley/indexed help-menu-items)]
-      (case item
-        :hr
-        [:hr {:class "!my-2"
-              :key idx}]
-
-        ;; default
-        [:a.it.flex.items-center.px-4.py-1.select-none
-         {:key title
-          :on-click (fn []
-                      (cond
-                        (fn? on-click) (on-click)
-                        (string? href) (util/open-url href))
-                      (state/set-state! :ui/help-open? false))}
-         [:span.flex.items-center.pr-2.opacity-40 (ui/icon icon {:size 20})]
-         [:strong.font-normal title]]))]
+(hsx/defc help-menu-popup []
+  (shui/dropdown-menu-content
+   {:side "top" :align "end" :class "cp__sidebar-help-menu-popup"}
+   (for [[idx {:keys [title icon href on-click] :as item}] (medley/indexed (help-menu-items))]
+     (if (= :hr item)
+       (shui/dropdown-menu-separator {:key idx})
+       (shui/dropdown-menu-item
+        {:key title :class "it" :on-click #(if on-click (on-click) (util/open-url href))}
+        [:span.flex.items-center.pr-2.opacity-50 (ui/icon icon {:size 18})]
+        title)))
    [:div.ft.pl-11.pb-3.flex.flex-col.gap-1
     [:span.opacity.text-xs.opacity-30 "Logseq " version]
     (when-let [revision (not-empty (build-version/revision))]
-      [:span.opacity.text-xs.opacity-30 (t :help/revision revision)])]])
+      [:span.opacity.text-xs.opacity-30 (t :help/revision revision)])]))
 
 (hsx/defc help-button
   []
-  (let [help-open? (rfx/use-sub [:ui/help-open?])
-        handbooks-open? (rfx/use-sub [:ui/handbooks-open?])]
-    [:<>
-     [:div.cp__sidebar-help-btn
-      (ui/tooltip
-       [:div.inner
-        {:on-click (fn [e]
-                     (util/stop-propagation e)
-                     (state/toggle! :ui/help-open?))}
+  (let [help-open? (rfx/use-sub [:ui/help-open?])]
+    (hooks/use-effect! (fn [] (when help-open? (state/set-state! :ui/handbooks-open? false)) nil) [help-open?])
+    [:div.cp__sidebar-help-btn
+     (shui/dropdown-menu
+      {:open (boolean help-open?) :modal false
+       :on-open-change (fn [open? & _] (state/set-state! :ui/help-open? open?))}
+      (shui/dropdown-menu-trigger
+       {:as-child true}
+       [:button.inner {:type "button" :title (t :help.shortcuts/desc) :aria-label (t :help.shortcuts/desc)}
         [:svg.scale-125 {:stroke "currentColor", :fill "none", :stroke-linejoin "round", :width "24", :view-box "0 0 24 24", :xmlns "http://www.w3.org/2000/svg", :stroke-linecap "round", :stroke-width "2", :class "icon icon-tabler icon-tabler-help-small", :height "24"}
          [:path {:stroke "none", :d "M0 0h24v24H0z", :fill "none"}]
          [:path {:d "M12 16v.01"}]
-         [:path {:d "M12 13a2 2 0 0 0 .914 -3.782a1.98 1.98 0 0 0 -2.414 .483"}]]]
-       (t :help.shortcuts/desc)
-       {:root-props {:delay-duration 100}})]
+         [:path {:d "M12 13a2 2 0 0 0 .914 -3.782a1.98 1.98 0 0 0 -2.414 .483"}]]])
+      (help-menu-popup))]))
 
-     (when help-open?
-       (help-menu-popup))
-
-     (when handbooks-open?
-       (handbooks/handbooks-popup))]))
+(hsx/defc handbook []
+  (when (rfx/use-sub [:ui/handbooks-open?])
+    (handbooks/handbooks-popup)))
 
 (defn- context-menu-click-should-hide?
   [target]
@@ -479,7 +451,7 @@
         ls-block-hl-colored? (rfx/use-sub [:pdf/block-highlight-colored?])
         right-sidebar-blocks (state/use-right-sidebar-blocks)
         route-name (get-in route-match [:data :name])
-        margin-less-pages? (boolean (#{:graph} route-name))
+        margin-less-pages? (boolean (#{:graph :workspace-channel} route-name))
         db-restoring? (rfx/use-sub [:db/restoring?])
         page? (= :page route-name)
         home? (= :home route-name)
@@ -589,7 +561,8 @@
                  :light? light?
                  :db-restoring? db-restoring?
                  :main-content main-content'
-                 :show-action-bar? show-action-bar?}))]
+                 :show-action-bar? show-action-bar?}))
+        (when-not (or config/mobile? config/publishing?) (help-button))]
 
        (when window-controls?
          (window-controls/container))
@@ -623,4 +596,4 @@
       [:a#convert-markdown-to-unordered-list-or-heading.hidden]
       (when (and (not config/mobile?)
                  (not config/publishing?))
-        (help-button))])))
+        (handbook))])))

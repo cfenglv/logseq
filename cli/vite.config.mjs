@@ -36,6 +36,9 @@ const buildTime = process.env.LOGSEQ_BUILD_TIME ?? new Date().toISOString();
 const revision = process.env.LOGSEQ_REVISION ?? gitRevision();
 
 export default defineConfig({
+  resolve: {
+    alias: { "@logseq/workspace-cli": resolve(gitCwd, "lib/platform/node/workspace-cli.mjs") },
+  },
   define: {
     LOGSEQ_CLI_BUILD_TIME: JSON.stringify(buildTime),
     LOGSEQ_CLI_REVISION: JSON.stringify(revision),

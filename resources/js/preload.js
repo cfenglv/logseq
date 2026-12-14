@@ -34,7 +34,13 @@ function getClipboardData (format) {
   }
 }
 
+const workspaceAvailable = location.protocol === 'lsp:' && location.hostname === 'logseq.com' &&
+  ipcRenderer.sendSync('workspace-available') === true
+
 contextBridge.exposeInMainWorld('apis', {
+  buzzWorkspace: workspaceAvailable,
+  buzzWorkspaceUi: workspaceAvailable,
+  buzzDashboard: workspaceAvailable,
   qualificationHome: Boolean(process.env.LOGSEQ_TEST_HOME_DIR),
 
   getFilePath: (file) => webUtils.getPathForFile(file),

@@ -145,7 +145,10 @@
           (fn [] [:div.settings-modal (settings/settings settings-open?)])
           {:label :app-settings
            :align :top
-           :content-props {:onOpenAutoFocus #(.preventDefault %)
+           :on-open-change (fn [{:keys [value set-open!]}]
+                             (if value (set-open! true) (settings/leave-agent-editor! #(set-open! false))))
+           :content-props {:finalFocus settings/settings-opener
+                           :onOpenAutoFocus #(.preventDefault %)
                            :style {:width "min(1024px, calc(100vw - 2rem))"
                                    :max-width "calc(100vw - 2rem)"}}
            :id :app-settings})

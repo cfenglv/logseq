@@ -397,7 +397,7 @@
    :graph-members/list graph-members-list-response-schema
    :graph-members/create http-ok-response-schema
    :graph-members/update http-ok-response-schema
-   :graph-members/delete http-ok-response-schema
+   :graph-members/delete [:map [:ok :boolean] [:chat-revocation-pending? {:optional true} :boolean]]
    :worker/health http-ok-response-schema
    :sync/health http-ok-response-schema
    :sync/pull pull-ok-schema

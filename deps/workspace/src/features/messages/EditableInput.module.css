@@ -1,0 +1,187 @@
+.input {
+  position: relative;
+  width: 100%;
+  min-height: 1.5rem;
+  max-height: 12rem;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  caret-color: var(--text-standard);
+  cursor: text;
+  outline: none;
+}
+/* Sending can disable the focused editor briefly. It keeps focus, but a
+   non-editable focused element matches :focus-visible, so the ring would flash. */
+html[data-keyboard-navigation] .input:focus-visible:not([aria-disabled]) {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+.input [data-placeholder]::before {
+  content: attr(data-placeholder);
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-subtle);
+  pointer-events: none;
+  position: absolute;
+}
+.token {
+  display: inline;
+}
+.input::selection,
+.input ::selection {
+  background-color: var(--surface-text-selection);
+  color: var(--text-on-selection);
+}
+.input:focus .token[data-editor-selected] {
+  background-color: var(--surface-text-selection);
+  color: var(--text-on-selection);
+}
+.input:focus .token[data-editor-selected] * {
+  background-color: transparent;
+  color: inherit;
+}
+/* A token paints its own selected state above. Its native selection colour is
+   transparent because WebKit fills a line's selection gap with the colour of the
+   first selected box's parent, and a range that starts exactly where prose meets
+   a token has no selected prose before it: WebKit then treats the line as the
+   end of a longer selection and fills from the block edge to the token, which
+   highlights prose that is not selected. */
+.input .token::selection,
+.input .token *::selection {
+  background-color: transparent;
+}
+.input .token :is(div, p) {
+  display: inline;
+  margin: 0;
+  min-height: 0;
+  font: inherit;
+  line-height: inherit;
+}
+.token img {
+  display: inline-block;
+  width: var(--size-emoji-inline);
+  height: var(--size-emoji-inline);
+  object-fit: contain;
+  vertical-align: -0.25em;
+}
+.input[data-single-emoji] {
+  font-size: var(--size-emoji-display);
+  line-height: var(--size-emoji-line);
+}
+/* Size emoji tokens only: ProseMirror adds an img separator after a trailing token. */
+.input[data-single-emoji] .token img {
+  vertical-align: top;
+  width: var(--size-emoji-display);
+  height: var(--size-emoji-display);
+}
+
+/* Custom artwork stays large while surrounding editable text keeps body metrics. */
+.input[data-emoji-images-only] {
+  font-size: inherit;
+  line-height: inherit;
+}
+/* WebKit sizes the caret from this atomic box. Reserve the artwork above a
+   text-height host with in-flow margins so wrapping and native arrows still work. */
+.input[data-emoji-images-only] .token:has(img) {
+  display: inline-block;
+  vertical-align: baseline;
+  height: var(--text-body-sm);
+  margin-top: calc(var(--size-emoji-display) - var(--text-body-sm));
+  line-height: 0;
+}
+.input[data-emoji-images-only] .token img {
+  vertical-align: bottom;
+  margin-top: calc(var(--text-body-sm) - var(--size-emoji-display));
+}
+.input[data-emoji-images-only]:focus .token[data-editor-selected] img {
+  background-color: Highlight;
+}
+
+.input p {
+  margin: 0;
+  line-height: inherit;
+}
+
+.input code {
+  border-radius: var(--radius-chip);
+  background: var(--affordance-subtle);
+  padding: var(--space-half) var(--space-1h);
+}
+.input code,
+.input pre {
+  font-family: var(--font-system-mono);
+  font-size: var(--text-mono-sm);
+  line-height: var(--text-mono-sm--line-height);
+  letter-spacing: var(--text-mono-sm--letter-spacing);
+}
+.input a,
+.resource {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: text;
+}
+/* The location follows its popover's title or description. */
+.skillLocation {
+  margin: var(--space-2) 0 0;
+  overflow-wrap: anywhere;
+}
+
+.input blockquote {
+  margin: 0;
+  border-left: 3px solid var(--text-subtle);
+  padding-left: var(--space-3);
+}
+.input pre {
+  margin: 0;
+  border-radius: var(--radius-chip);
+  background: var(--affordance-subtle);
+  padding: var(--space-2) var(--space-3);
+  white-space: pre-wrap;
+}
+.input pre code {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.input :is(ul, ol) {
+  margin: 0;
+  padding-left: var(--space-6);
+}
+.input ul {
+  list-style: disc;
+}
+.input ol {
+  list-style: decimal;
+}
+.annotation {
+  text-decoration: underline wavy var(--text-danger);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+.input [data-spoiler] {
+  background: var(--affordance-subtle);
+  border-radius: var(--radius-chip);
+  box-decoration-break: clone;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+@media (forced-colors: active) {
+  .input::selection,
+  .input ::selection,
+  .input:focus .token[data-editor-selected] {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+  .input .token::selection,
+  .input .token *::selection {
+    background-color: transparent;
+  }
+}

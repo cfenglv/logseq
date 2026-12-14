@@ -751,8 +751,9 @@
                                               :body (js/JSON.stringify #js {:key key :sample-id sample-id})}
                                              {})]
                   (when (and (:ok response) (= scope (key-policy-scope)))
-                    (mark-managed-graph! graph-id)
-                    (reset! *managed-key-cache {:id [scope (str graph-id)] :key graph-key})))))
+                    ;; A repeated adoption can succeed without storing our submitted key.
+                    ;; Let the normal managed read populate the cache.
+                    (mark-managed-graph! graph-id)))))
             (p/catch (fn [_] (log/warn :db-sync/managed-key-adoption-deferred true))))))))
 
 (defn <grant-graph-access!

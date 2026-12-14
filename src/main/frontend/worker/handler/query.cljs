@@ -13,6 +13,7 @@
             [logseq.db :as ldb]
             [logseq.db.common.initial-data :as common-initial-data]
             [logseq.db.frontend.datalog :as datalog-util]
+            [logseq.db.frontend.entity-util :as entity-util]
             [logseq.db.frontend.inputs :as db-inputs]
             [logseq.db.frontend.literature :as literature]
             [logseq.db.frontend.literature-source :as literature-source]
@@ -22,6 +23,51 @@
   [repo inputs]
   (when-let [conn (worker-state/get-datascript-conn repo)]
     (apply d/q (first inputs) @conn (rest inputs))))
+
+(def-thread-api :thread-api/workspace-recent-updates
+  [repo since now & [page-id oldest? boundary-ids]]
+  (when-let [conn (worker-state/get-datascript-conn repo)]
+    (let [db @conn
+          consumed (set boundary-ids)]
+      (->> (if oldest?
+             (d/seek-datoms db :avet :block/updated-at since)
+             (d/rseek-datoms db :avet :block/updated-at now))
+           (take-while #(and (= :block/updated-at (:a %)) (<= since (:v %) now)))
+           (keep (fn [{:keys [e v]}]
+                   (let [block (d/entity db e)
+                         page (or (:block/page block) block)
+                         title (:block/title block)]
+                     (when (and (:block/uuid block) (not (string/blank? title))
+                                (or (nil? page-id) (= page-id (str (:block/uuid page))))
+                                (not (and (= since v) (contains? consumed (str (:block/uuid block)))))
+                                (not (:logseq.property/created-from-property block))
+                                (or (ldb/internal-page? page) (ldb/journal? page))
+                                (not (ldb/built-in? page)) (not (ldb/hidden? page))
+                                (not (ldb/recycled? block)))
+                       {:id (str (:block/uuid block))
+                        :page-id (str (:block/uuid page)) :page-title (:block/title page)
+                        :title (subs title 0 (min 220 (count title)))
+                        :updated-at v}))))
+           (take (if oldest? 26 25))
+           vec))))
+
+(def-thread-api :thread-api/workspace-search-original
+  [repo hit-id page-hit?]
+  (let [db @(worker-state/get-datascript-conn repo)
+        hit (d/entity db [:block/uuid hit-id])
+        visible? (fn [node] (and (:block/uuid node) (not (ldb/hidden? node)) (not (ldb/built-in? node))))
+        node (when (visible? hit)
+               (if page-hit?
+                 (let [members (take 2 (d/datoms db :avet :block/page (:db/id hit)))]
+                   (when (= 1 (count members))
+                     (let [child (d/entity db (:e (first members)))]
+                       (when (= (:db/id hit) (:db/id (:block/parent child))) child))))
+                 hit))]
+    (when (and (visible? node) (visible? (:block/page node))
+               (not (entity-util/some-parent node ldb/built-in?))
+               (not (:logseq.property/created-from-property node))
+               (not (string/blank? (:block/title node))))
+      {:uuid (:block/uuid node) :text (:block/title node) :hit-title (:block/title hit)})))
 
 (def-thread-api :thread-api/query-dsl-query
   [repo query-string opts]

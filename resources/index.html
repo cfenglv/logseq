@@ -48,5 +48,8 @@
 <script defer src="./js/prop-types.min.js"></script>
 <script defer src="./js/tabler.ext.js"></script>
 <script defer src="./js/code-editor.js"></script>
+<script type="module">
+  if (window.apis?.buzzWorkspaceUi) import("./js/ls-buzz/workspace-cli.js");
+</script>
 </body>
 </html>

@@ -362,18 +362,32 @@
 (defn- asset-download-error
   [error]
   (let [data (ex-data error)
-        auth-error? (or (= 401 (get-in data [:data :status]))
+        status (get-in data [:data :status])
+        auth-error? (or (= 401 status)
                         (contains? #{:missing-refresh-token :missing-oauth-token-url
                                      :missing-oauth-client-id :auth-refresh-failed
                                      :auth-refresh-empty-id-token}
-                                   (:code data)))]
-    (ex-info (if (= :rtc.exception/download-asset-failed (:type data))
-               (ex-message error)
-               "download asset failed")
+                                   (:code data)))
+        code (cond
+               auth-error? :asset-download-auth-failed
+               (= :missing-object (get-in data [:data :reason])) :asset-download-not-found
+               (or (= :transfer-interrupted (:code data))
+                   (contains? #{408 429} status)
+                   (and (number? status) (<= 500 status 599))) :asset-download-temporary
+               :else :asset-download-failed)]
+    (ex-info (case code
+               :asset-download-not-found "The sync service has no copy of this attachment. Restore or reattach the original file."
+               :asset-download-temporary "The attachment download was interrupted. Please try again."
+               (if (= :rtc.exception/download-asset-failed (:type data))
+                 (ex-message error)
+                 "download asset failed"))
              (cond-> {:type :rtc.exception/download-asset-failed
-                      :code (if auth-error? :asset-download-auth-failed :asset-download-failed)}
+                      :code code}
                (:data data) (assoc :data (:data data)))
              error)))
+
+(defn- transfer-interrupted [cause]
+  (throw (ex-info "attachment transfer interrupted" {:code :transfer-interrupted} cause)))
 
 (defn download-remote-asset!
   [repo graph-id asset-uuid asset-type & [verify-content?]]
@@ -389,17 +403,20 @@
                   headers (sync-auth/auth-headers token)
                   request-opts (cond-> {:method "GET"}
                                  (seq headers) (assoc :headers headers))
-                  ^js resp (js/fetch get-url
-                                     (clj->js request-opts))
+                  ^js resp (p/catch (js/fetch get-url (clj->js request-opts)) transfer-interrupted)
                   status (.-status resp)
+                  error-body (when (= status 404)
+                               (p/catch (.json resp) (constantly nil)))
                   _ (when-not (.-ok resp)
                       (throw (ex-info "download asset failed"
                                       {:type :rtc.exception/download-asset-failed
-                                       :data {:status status}})))
+                                       :data (cond-> {:status status}
+                                               (= "not found" (some-> error-body .-error))
+                                               (assoc :reason :missing-object))})))
                   ;; In-flight total may be encoded wire size; completion uses decoded size.
                   total (or (parse-content-length resp) 0)
                   _ (notify-asset-progress! repo asset-id :download 0 total)
-                  body (.arrayBuffer resp)
+                  body (p/catch (.arrayBuffer resp) transfer-interrupted)
                   body-size (.-byteLength body)
                   asset-file
                   (if (not aes-key)

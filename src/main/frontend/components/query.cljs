@@ -3,7 +3,6 @@
             [frontend.components.query.result :as query-result]
             [frontend.components.query.view :as query-view]
             [frontend.context.i18n :refer [t]]
-            [frontend.date :as date]
             [frontend.extensions.sci :as sci]
             [frontend.rfx :as rfx]
             [frontend.state :as state]
@@ -130,17 +129,7 @@
    {:keys [builder query view _collapsed?] :as q}]
   (let [repo-config (state/config-for-repo (rfx/use-sub [:config])
                                            (state/get-current-repo))
-        result-transform (:result-transform q)
-        q (if (keyword? result-transform)
-            (if-let [transform (get-in repo-config
-                                       [:query/result-transforms result-transform])]
-              (assoc q :result-transform transform)
-              (throw (ex-info "Missing query result transform"
-                              {:result-transform result-transform})))
-            q)
-        config (if (some #{:today} (:inputs q))
-                 (assoc config :today-day (date/today-journal-day))
-                 config)
+        [config q] (query-result/prepare-inputs config q repo-config)
         *collapsed? (hooks/use-memo #(atom (or (:collapsed? q) (:collapsed? config))) [])
         [collapsed?] (hooks/use-atom *collapsed?)
         result (query-result/use-query-result config q)

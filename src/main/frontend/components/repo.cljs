@@ -43,6 +43,12 @@
       (config/db-graph-name repo-name)
       repo-name)))
 
+(defn- switch-to-local-graph! [url]
+  (let [switch! #(state/pub-event! [:graph/switch url])]
+    (if (util/electron?)
+      (p/do! state/app-ready-promise (switch!))
+      (switch!))))
+
 (defn local-uploadable-graph?
   [{:keys [root remote? rtc-graph?]}]
   (and (or root
@@ -191,6 +197,21 @@
       (when target
         (state/pub-event! [:graph/open-new-window target])))))
 
+(defn- delete-remote-graph! [{:keys [url GraphUUID GraphSchemaVersion]}]
+  (state/set-state! :rtc/loading-graphs? true)
+  (-> (p/do!
+       (rtc-handler/<rtc-delete-graph! GraphUUID GraphSchemaVersion)
+       (when (= (state/get-current-repo) url)
+         (rtc-handler/<rtc-stop!))
+       (rtc-handler/<get-remote-graphs))
+      (p/catch (fn [error]
+                 (notification/show!
+                  (if (= "chat-access-pending" (get-in (ex-data error) [:body :error]))
+                    (t :graph/delete-chat-linked)
+                    (t :sync/something-wrong))
+                  :error)))
+      (p/finally #(state/set-state! :rtc/loading-graphs? false))))
+
 (hsx/defc ^:large-vars/cleanup-todo repos-inner
   "Graph list in `All graphs` page"
   [repos]
@@ -206,7 +227,7 @@
                                  (when-not (state/get-state :rtc/downloading-graph-uuid)
                                    (cond
                                      root ; exists locally
-                                     (state/pub-event! [:graph/switch url])
+                                     (switch-to-local-graph! url)
 
                                      remote?
                                      (state/pub-event! [:rtc/download-remote-graph GraphName GraphUUID GraphSchemaVersion graph-e2ee?])
@@ -275,14 +296,7 @@
                                   (assoc dialog-config
                                          :title prompt-str
                                          :description (t :graph/delete-warning)))
-                                 (p/then
-                                  (fn []
-                                    (state/set-state! :rtc/loading-graphs? true)
-                                    (when (= (state/get-current-repo) repo)
-                                      (rtc-handler/<rtc-stop!))
-                                    (p/do! (rtc-handler/<rtc-delete-graph! GraphUUID GraphSchemaVersion)
-                                           (state/set-state! :rtc/loading-graphs? false)
-                                           (rtc-handler/<get-remote-graphs)))))))}
+                                 (p/then #(delete-remote-graph! repo)))))}
               (t :graph/delete-server-action)))
 
            (when (and remote? (not manager?))
@@ -300,8 +314,9 @@
                                     (when (= (state/get-current-repo) repo)
                                       (rtc-handler/<rtc-stop!))
                                     (-> (rtc-handler/<rtc-leave-graph! GraphUUID)
-                                        (p/then (fn []
-                                                  (notification/show! (t :graph/left) :success)
+                                        (p/then (fn [result]
+                                                  (when-not (:chat-revocation-pending? result)
+                                                    (notification/show! (t :graph/left) :success))
                                                   (rtc-handler/<get-remote-graphs)))
                                         (p/catch (fn [e]
                                                    (notification/show! (t :graph/leave-error) :error)
@@ -337,7 +352,8 @@
     (hooks/use-effect!
      (fn []
        (when list-remotes?
-         (rtc-handler/<get-remote-graphs)))
+         ;; A desktop graph switch can retire the worker waiting for a key prompt.
+         (rtc-handler/<get-remote-graphs :ensure-server-keys? (not (util/electron?)))))
      [session])
     [:div#graphs
      (when-not (util/capacitor?)
@@ -423,7 +439,7 @@
                                            (cond
                                              ;; exists locally?
                                              (or (:root graph) (not rtc-graph?))
-                                             (state/pub-event! [:graph/switch url])
+                                             (switch-to-local-graph! url)
 
                                              (and rtc-graph? remote?)
                                              (state/pub-event!

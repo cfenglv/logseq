@@ -7,9 +7,12 @@
             [frontend.worker.plain-value :as worker-plain]
             [frontend.worker.state :as worker-state]
             [logseq.common.util :as common-util]
+            [logseq.common.util.date-time :as date-time]
+            [logseq.common.util.page-ref :as page-ref]
             [logseq.db :as ldb]
             [logseq.db.frontend.content :as db-content]
             [logseq.db.frontend.entity-util :as entity-util]
+            [logseq.outliner.op :as outliner-op]
             [logseq.outliner.page :as outliner-page]
             [logseq.outliner.tree :as otree]))
 
@@ -31,6 +34,34 @@
    * :persist-op?             - when true, persist the create-page outliner op."
   [conn title & {:as options}]
   (outliner-page/create! conn title options))
+
+(def-thread-api :thread-api/create-page-with-content
+  [repo page-title text & [{:keys [journal-reference?]}]]
+  (assert (and (string? page-title) (not (string/blank? page-title))
+               (string? text) (not (string/blank? text))))
+  (let [conn (worker-state/get-datascript-conn repo)
+        ;; Resolve titles and journal UUIDs with the same rules as a normal page.
+        {:keys [page-uuid title]} (outliner-page/create @conn page-title {})]
+    (assert (and page-uuid (not (string/blank? title))) "Invalid page title")
+    (if (or (ldb/get-page @conn title) (d/entity @conn [:block/uuid page-uuid]))
+      {:exists? true}
+      (let [db @conn
+            day (when journal-reference? (date-time/ms->journal-day (js/Date.)))
+            journal (when day (ldb/get-journal-page-by-day db day))
+            date-format (:logseq.property.journal/title-format (d/entity db :logseq.class/Journal))
+            journal-title (when day (date-time/int->journal-title day (or date-format date-time/default-journal-title-formatter)))
+            journal-id (or (:block/uuid journal)
+                           (when day (:page-uuid (outliner-page/create db journal-title {:journal? true}))))
+            reference? (and journal-id (not= journal-id page-uuid))
+            insert-child (fn [parent block] [:insert-blocks [[(assoc block :block/uuid (random-uuid))]
+                                                             parent {:sibling? false :keep-uuid? true}]])
+            ops (cond-> [[:create-page [title {:uuid page-uuid}]]
+                         (insert-child page-uuid {:block/title text})]
+                  (and reference? (nil? journal)) (conj [:create-page [journal-title {:today-journal? true :journal? true}]])
+                  reference? (conj (insert-child journal-id {:block/title (str "新增 " (page-ref/->page-ref page-uuid))
+                                                             :block/refs [[:block/uuid page-uuid]]})))]
+        (outliner-op/apply-ops! conn ops {:outliner-op :insert-blocks})
+        {:page-uuid page-uuid :page-title title}))))
 
 (defn delete!
   "Deletes a page through the outliner page service.

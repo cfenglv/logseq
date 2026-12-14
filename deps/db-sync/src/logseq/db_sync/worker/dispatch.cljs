@@ -240,6 +240,7 @@
          (handle-semantic-request request env url (semantic-routes/match-public method path))
 
          (or (= path "/user/profile")
+             (string/starts-with? path "/chat/")
              (= path "/graphs")
              (string/starts-with? path "/graphs/"))
          (index-handler/handle-fetch #js {:env env :d1 (aget env "DB")} request)

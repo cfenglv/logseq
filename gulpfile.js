@@ -16,6 +16,10 @@ const resourceFilePath = path.join(resourcesPath, '**')
 const resourceSyncGlobs = [
   resourceFilePath,
   '!' + path.join(resourcesPath, 'node_modules/**'),
+  // The workspace build owns these outputs, including during watch.
+  '!' + path.join(resourcesPath, 'js/ls-buzz/**'),
+  '!' + path.join(resourcesPath, 'workspace/buzz-runtime.cjs'),
+  '!' + path.join(resourcesPath, 'workspace/compiled/**'),
 ]
 const outputFilePath = path.join(outputPath, '**')
 const rawCopySrc = (globs, options = {}) =>
@@ -151,6 +155,11 @@ const common = {
       () => rawCopySrc([
         'node_modules/katex/dist/fonts/*.woff2',
       ]).pipe(gulp.dest(path.join(outputPath, 'css', 'fonts'))),
+      () => rawCopySrc([
+        'node_modules/mermaid/dist/mermaid.min.js',
+        'node_modules/mermaid/LICENSE',
+      ]).pipe(gulp.dest(path.join(outputJsPath, 'mermaid')))
+        .pipe(gulp.dest(path.join(mobileJsPath, 'mermaid'))),
       () => rawCopySrc([
         'node_modules/katex/dist/katex.min.js',
         'node_modules/katex/dist/contrib/mhchem.min.js',

@@ -4,6 +4,7 @@
             [frontend.colors :as colors]
             [frontend.common.crypt :as crypt]
             [frontend.components.assets :as assets]
+            [frontend.components.buzz-workspace :as buzz-workspace]
             [frontend.components.e2ee :as e2ee]
             [frontend.components.email :as email-component]
             [frontend.components.user-profile :as user-profile]
@@ -1398,10 +1399,63 @@
        {:on-click invite-user!}
        (t :collaboration/invite))]]))
 
+(hsx/defc chat-transfer
+  []
+  (let [repo (rfx/use-sub [:git/current-repo])
+        [device set-device!] (hooks/use-state nil)
+        [code set-code!] (hooks/use-state "")
+        [busy? set-busy!] (hooks/use-state false)
+        original? (:original device)
+        call! (fn [op] (.invoke js/window.apis "workspace-identity" #js [op repo code]))
+        transfer! (fn []
+                    (set-busy! true)
+                    (-> (call! (if original? "export" "import"))
+                        (p/then (fn [done?]
+                                  (when done?
+                                    (set-code! "")
+                                    (when-not original?
+                                      (set-device! {:original true})
+                                      (.dispatchEvent js/window (js/Event. "logseq-chat-transferred")))
+                                    (notification/show! (t (if original?
+                                                             :workspace.channel/transfer-saved
+                                                             :workspace.channel/transfer-complete)) :success))))
+                        (p/catch (fn [_] (notification/show! (t :workspace.channel/transfer-error) :error)))
+                        (p/finally #(set-busy! false))))]
+    (hooks/use-effect!
+     (fn []
+       (let [live? (atom true)]
+         (set-device! nil)
+         (set-code! "")
+         (when repo
+           (-> (call! "status")
+               (p/then #(when @live? (set-device! (js->clj % :keywordize-keys true))))
+               (p/catch (fn [_] (when @live? (set-device! nil))))))
+         #(reset! live? false)))
+     [repo])
+    (when device
+      [:div.flex.flex-col.gap-2.mt-6
+       [:strong (t :workspace.channel/transfer-title)]
+       (if original?
+         [:div.flex.flex-wrap.items-center.gap-2
+          (shui/input {:class "flex-1 min-w-0" :value code
+                       :placeholder (t :workspace.channel/transfer-code)
+                       :aria-label (t :workspace.channel/transfer-code)
+                       :on-change #(set-code! (string/trim (util/evalue %)))})
+          (shui/button {:variant :outline :disabled (or busy? (not (re-matches #"[a-f0-9]{64}" code)))
+                        :on-click transfer!} (t :workspace.channel/transfer-export))]
+         [:<>
+          [:p.text-sm.opacity-70 (t :workspace.channel/transfer-instructions)]
+          [:code.text-xs.break-all (:receiver device)]
+          [:div.flex.flex-wrap.gap-2
+           (shui/button {:variant :outline :on-click #(util/copy-to-clipboard! (:receiver device))}
+                        (t :workspace.channel/transfer-copy))
+           (shui/button {:disabled busy? :on-click transfer!} (t :workspace.channel/transfer-import))]])])))
+
 (hsx/defc settings-collaboration
   []
   [:div.panel-wrap.is-collaboration.mb-8
-   (settings-rtc-members)])
+   (settings-rtc-members)
+   (when (buzz-workspace/workspace-ui?) (chat-transfer))])
 
 (def ^:private pat-one-year-ms (* 365 24 60 60 1000))
 
@@ -1867,6 +1921,16 @@
    (when (util/electron?)
      (mcp-server-row t))])
 
+(defn leave-agent-editor! [action]
+  (if-let [confirm-leave (some-> (aget js/window "LogseqBuzzAgent") (aget "requestSettingsLeave"))]
+    (confirm-leave action)
+    (action)))
+
+(defn settings-opener []
+  (if-let [opener (some-> (aget js/window "LogseqBuzzAgent") (aget "restoreSettingsFocus"))]
+    (or (opener) false)
+    false))
+
 (hsx/defc ^:large-vars/cleanup-todo settings
   [_active-tab]
   (let [current-repo (rfx/use-sub [:git/current-repo])
@@ -1909,6 +1973,8 @@
                [:keymap (t :settings/keymap) (ui/icon "keyboard")]
                (when (util/electron?)
                  [:ai (t :settings/ai) (ui/icon "wand")])
+               (when (buzz-workspace/workspace-ui?)
+                 [:agent (t :settings/agent) (ui/icon "robot")])
 
                [:advanced (t :settings/advanced) (ui/icon "bulb")]
                [:features (t :settings/features) (ui/icon "app-feature")]
@@ -1930,9 +1996,11 @@
               :data-id  (name label)
               :class    (classnames [{:active (= label (first active))}])
               :on-click (fn []
-                          (if (= label :plugins-setting)
-                            (state/pub-event! [:go/plugins-settings (:id (first plugins-of-settings))])
-                            (reset! *active [label (first active)])))}
+                          (when-not (= label (first active))
+                            (leave-agent-editor!
+                             #(if (= label :plugins-setting)
+                                (state/pub-event! [:go/plugins-settings (:id (first plugins-of-settings))])
+                                (reset! *active [label (first active)])))))}
 
              [:button.flex.items-center.settings-menu-link
               {:type "button"}
@@ -1961,6 +2029,9 @@
 
         :editor
         (settings-editor)
+
+        :agent
+        (buzz-workspace/agent-settings)
 
         :profile
         (when (and logged-in? (profile-handler/current-context))

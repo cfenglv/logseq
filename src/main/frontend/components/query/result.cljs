@@ -2,6 +2,7 @@
   "Query result related functionality for query components"
   (:require [clojure.string :as string]
             [frontend.db.hooks :as db-hooks]
+            [frontend.date :as date]
             [logseq.shui.hooks :as hooks]))
 
 (defn get-group-by-page
@@ -58,6 +59,15 @@
 
       (:result-transform query)
       (assoc :result-transform-edn (pr-str (:result-transform query))))))
+
+(defn prepare-inputs [config q repo-config]
+  (let [transform (:result-transform q)]
+    [(cond-> config (some #{:today} (:inputs q)) (assoc :today-day (date/today-journal-day)))
+     (if (keyword? transform)
+       (if-let [value (get-in repo-config [:query/result-transforms transform])]
+         (assoc q :result-transform value)
+         (throw (ex-info "Missing query result transform" {:result-transform transform})))
+       q)]))
 
 (defn use-query-result
   [config query]

@@ -2,6 +2,7 @@
   "Defines routes for use with reitit router"
   (:require [frontend.components.all-pages :as all-pages]
             [frontend.components.bug-report :as bug-report]
+            [frontend.components.buzz-workspace :as buzz-workspace]
             [frontend.components.file :as file]
             [frontend.components.graph :as graph]
             [frontend.components.home :as home]
@@ -13,6 +14,7 @@
             [frontend.components.repo :as repo]
             [frontend.components.settings :as settings]
             [frontend.components.user.login :as login]
+            [frontend.components.workspace-dashboard :as workspace-dashboard]
             [frontend.config :as config]
             [io.factorhouse.hsx.core :as hsx]
             [logseq.shui.demo :as shui]))
@@ -65,6 +67,16 @@
    ["/literature"
     {:name :literature
      :view literature/library-page}]
+
+   (when (buzz-workspace/enabled?)
+     ["/channels"
+      {:name :workspace-channel
+       :view buzz-workspace/channel}])
+
+   (when (buzz-workspace/dashboard-enabled?)
+     ["/dashboard"
+      {:name :workspace-dashboard
+       :view workspace-dashboard/page}])
 
    ["/graph"
     {:name :graph

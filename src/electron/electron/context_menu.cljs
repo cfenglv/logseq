@@ -45,17 +45,18 @@
                                            (.. shell (openExternal (.toString url))))}))
               (. menu append (MenuItem. #js {:type "separator"})))
 
-            (when editable?
-              (when has-text?
+            (when has-text?
+              (when editable?
                 (. menu append
                    (MenuItem. #js {:label (t :editor/cut)
                                    :enabled (.-canCut edit-flags)
-                                   :role "cut"}))
-                (. menu append
-                   (MenuItem. #js {:label (t :ui/copy)
-                                   :enabled (.-canCopy edit-flags)
-                                   :role "copy"})))
+                                   :role "cut"})))
+              (. menu append
+                 (MenuItem. #js {:label (t :ui/copy)
+                                 :enabled (.-canCopy edit-flags)
+                                 :role "copy"})))
 
+            (when editable?
               (. menu append
                  (MenuItem. #js {:label (t :editor/paste)
                                  :enabled (.-canPaste edit-flags)

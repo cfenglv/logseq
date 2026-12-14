@@ -1,0 +1,50 @@
+.ls-dashboard-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, [card-column] minmax(min(100%, 20rem), 1fr));
+  grid-auto-rows: 2px;
+  grid-auto-flow: row dense;
+  column-gap: 0.75rem;
+  align-items: start;
+}
+
+.ls-workspace-dashboard {
+  .ls-dashboard-list { list-style: none; margin: 0; padding: 0; }
+  .ls-dashboard-list > li { padding: .6rem 0; }
+  .ls-dashboard-list > li + li { border-top: 1px solid var(--ls-border-color); }
+  .ls-dashboard-list > li:last-child { padding-bottom: 0; }
+  .ls-dashboard-line, .ls-dashboard-meta, .ls-dashboard-citations {
+    display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .5rem;
+    min-width: 0;
+  }
+  .ls-dashboard-line { font-size: .8125rem; }
+  .ls-dashboard-line time, .ls-dashboard-meta {
+    color: var(--ls-secondary-text-color); font-size: .75rem;
+  }
+  .ls-dashboard-line time { margin-inline-start: auto; }
+  .ls-dashboard-list summary, .ls-dashboard-scope summary { cursor: pointer; }
+  .ls-dashboard-list summary { display: flex; gap: .35rem; align-items: baseline; }
+  .ls-dashboard-list summary::before { content: '▸'; font-size: .7rem; opacity: .65; }
+  .ls-dashboard-list details[open] > summary::before { content: '▾'; }
+  .ls-dashboard-list summary > span { flex: 1; }
+  .ls-dashboard-quote {
+    display: block; margin-top: .2rem; color: var(--ls-secondary-text-color); font-size: .8125rem;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .ls-dashboard-list details[open] .ls-dashboard-quote { display: none; }
+  .ls-dashboard-activity { margin-top: .25rem; font-size: .875rem; overflow-wrap: anywhere; }
+  .ls-dashboard-activity a { color: var(--ls-primary-text-color); }
+  .ls-dashboard-activity a:is(:hover,:focus-visible) { color: var(--ls-link-text-hover-color); text-decoration: underline; }
+  .ls-dashboard-scope { margin-inline-start: 1.4rem; font-size: .8125rem; }
+  .ls-dashboard-insight { margin: 0; font-size: .92rem; line-height: 1.5; overflow-wrap: anywhere; }
+  .ls-dashboard-brief { display: flex; flex-direction: column; gap: .4rem; }
+  .ls-dashboard-citations { margin-top: .35rem; align-items: center; }
+  .ls-dashboard-citation { display: inline-flex; min-width: 0; max-width: 100%; }
+  .ls-dashboard-citation a {
+    display: inline-flex; align-items: center; gap: .25rem; max-width: 100%;
+    padding: .12rem .4rem; border-radius: .35rem; background: var(--ls-secondary-background-color);
+    color: var(--ls-link-text-color); font-size: .75rem;
+  }
+  .ls-dashboard-citation svg { flex: none; }
+  .ls-dashboard-citation a > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ls-dashboard-citations button { height: auto; padding: .12rem .3rem; font-size: .75rem; }
+}

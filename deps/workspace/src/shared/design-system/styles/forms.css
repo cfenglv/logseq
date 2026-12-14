@@ -1,0 +1,690 @@
+/* Temporary text-field policy: keep editable fields' perimeter borders and hide
+   rich textboxes' inner outline. Read-only controls keep their keyboard rings;
+   rich editors retain the visible-focus exception. Focus and caret behavior are
+   unchanged. Preserve the recipes for a future pass. */
+:is(
+  .buzz-input:not([readonly]),
+  .buzz-textarea:not([readonly]),
+  [contenteditable="true"][role="textbox"]
+):focus {
+  /* biome-ignore lint/complexity/noImportantStyles: Central text-field policy must override layered recipes and unlayered editor outlines without deleting them. */
+  outline: none !important;
+}
+
+@layer components {
+  /* The action sits on the inset field, not the surrounding floating surface.
+     Reset only the child action so the outer field keeps its surface boundary. */
+  .buzz-input-group .buzz-button {
+    @apply interaction-panel;
+  }
+  /* A reserved border fades at the field perimeter without changing its geometry.
+     Composite fields own one stroke around the input and its actions. */
+  .buzz-input,
+  .buzz-textarea,
+  .buzz-input-group {
+    --border: transparent;
+    transition: border-color var(--duration-field-focus) var(--easing-state);
+  }
+  .buzz-field {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  /* Form labels read as regular 14px text; titles carry the emphasis. */
+  .buzz-field-label,
+  .buzz-choice-label {
+    @apply text-body-sm;
+    color: var(--text-standard);
+  }
+  .buzz-field-optional {
+    /* The placeholder hint color: lighter than descriptions. */
+    color: var(--text-metadata);
+  }
+  .buzz-field-description,
+  .buzz-choice-description {
+    @apply text-body-sm;
+    display: block;
+    color: var(--text-subtle);
+  }
+  .buzz-field-error {
+    @apply text-body-sm;
+    color: var(--text-danger);
+  }
+  /* A Field's error opens in place of the field gap: its row grows from
+     nothing as the gap returns, so the container grows and content below
+     slides while the text fades in, the arrive-grow recipe's settle timing. */
+  .buzz-field-error-track {
+    display: grid;
+    grid-template-rows: 1fr;
+  }
+  .buzz-field-error-track > .buzz-field-error {
+    min-height: 0;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .buzz-field-error-track {
+      animation: buzz-field-error-open var(--duration-settle)
+        var(--easing-settle);
+    }
+    .buzz-field-error-track > .buzz-field-error {
+      animation: buzz-arrive-reveal var(--duration-settle) var(--easing-settle);
+    }
+  }
+  @keyframes buzz-field-error-open {
+    from {
+      grid-template-rows: 0fr;
+      margin-top: calc(-1 * var(--space-2));
+      opacity: 0;
+    }
+  }
+  .buzz-input,
+  .buzz-textarea {
+    @apply text-body;
+    width: 100%;
+    min-width: 0;
+    min-height: var(--size-control);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    padding: max(var(--space-1), calc((var(--size-control) - 1lh - 2px) / 2))
+      var(--space-control-inset);
+    background: var(--surface-inset);
+    color: var(--text-standard);
+  }
+  .buzz-input[data-size="sm"] {
+    @apply text-body-sm;
+    min-height: var(--size-control-sm);
+    padding-block: max(
+      var(--space-1),
+      calc((var(--size-control-sm) - 1lh - 2px) / 2)
+    );
+  }
+  /* Mask placeholders read as a centered pattern; revealed values use ordinary type. */
+  .buzz-input[data-appearance="masked"] {
+    @apply text-body-lg;
+    text-align: center;
+    letter-spacing: 0.2em;
+    text-indent: 0.2em;
+    user-select: none;
+    color: var(--text-subtle);
+  }
+  .buzz-input[data-appearance="masked"] .buzz-select-value {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: safe center;
+    gap: var(--space-1);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .buzz-select-prefix {
+    @apply text-body-sm;
+    flex-shrink: 0;
+    letter-spacing: normal;
+    text-indent: 0;
+  }
+  .buzz-input[data-appearance="masked"] .buzz-select-value > :last-child {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .buzz-textarea {
+    min-height: 6rem;
+    padding: var(--space-control-inset);
+    resize: vertical;
+  }
+  .buzz-input[data-text-size="large"] {
+    @apply text-body-lg;
+  }
+  /* Agent instructions intentionally use one outlined boundary and no inset fill. */
+  .buzz-textarea:where([data-appearance="outlined"]) {
+    --border: var(--border-standard);
+    background: transparent;
+    border-radius: var(--radius-container);
+  }
+  .buzz-textarea[data-surface="panel"],
+  .buzz-input-group[data-surface="panel"] {
+    background: var(--surface-panel);
+  }
+  /* Restyle the native grip, retaining the browser's resize hit target. */
+  .buzz-textarea::-webkit-resizer {
+    background:
+      linear-gradient(
+        135deg,
+        transparent 45%,
+        var(--text-metadata) 45% 55%,
+        transparent 55% 70%,
+        var(--text-metadata) 70% 80%,
+        transparent 80%
+      )
+      right var(--space-1) bottom var(--space-1) / var(--space-2) var(--space-2)
+      no-repeat;
+  }
+  .buzz-textarea[data-variant="code"] {
+    @apply text-mono;
+  }
+  .buzz-input::placeholder,
+  .buzz-textarea::placeholder {
+    color: var(--text-metadata);
+  }
+  .buzz-input:is([data-invalid], [aria-invalid="true"]),
+  .buzz-textarea:is([data-invalid], [aria-invalid="true"]) {
+    --border: var(--border-danger);
+  }
+  /* Borderless titles have no perimeter to stroke; their message carries
+     validation. Keyboard focus still draws its cue. */
+  .buzz-input:is([data-appearance="title"], [data-appearance="heading"]):is(
+    [data-invalid],
+    [aria-invalid="true"]
+  ) {
+    --border: transparent;
+  }
+  .buzz-input:disabled,
+  .buzz-input[aria-disabled="true"],
+  .buzz-textarea:disabled {
+    color: var(--text-unavailable);
+    background: var(--affordance-disabled);
+    cursor: not-allowed;
+  }
+  .buzz-radio-group {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .buzz-radio-group[data-size="sm"] {
+    gap: 0;
+  }
+  .buzz-choice {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: var(--size-control);
+    cursor: pointer;
+  }
+  .buzz-choice > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .buzz-choice[data-size="sm"] {
+    min-height: var(--size-control-sm);
+    gap: var(--space-2);
+  }
+  .buzz-choice:is([data-variant="card"], [data-variant="tile"]) {
+    padding: var(--space-4);
+    border: 1px solid var(--border-standard);
+    border-radius: var(--radius-control);
+  }
+  .buzz-choice:is([data-variant="card"], [data-variant="tile"]):has(
+    [data-checked]
+  ) {
+    border-color: var(--interaction-border);
+    --text-subtle: var(--interaction-selected-text);
+    background: var(--interaction-selected);
+  }
+  .buzz-choice:has([data-disabled]) {
+    cursor: not-allowed;
+  }
+  .buzz-choice:has([data-disabled]) .buzz-choice-label {
+    color: var(--text-unavailable);
+  }
+  .buzz-radio,
+  .buzz-checkbox {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    flex-shrink: 0;
+    border: 1px solid var(--interaction-border);
+    background: var(--surface-panel);
+    color: var(--text-on-prominent);
+  }
+  .buzz-radio {
+    border-radius: var(--radius-pill);
+  }
+  .buzz-checkbox {
+    border-radius: var(--space-1);
+  }
+  .buzz-radio[data-size="sm"],
+  .buzz-checkbox[data-size="sm"] {
+    width: var(--space-4);
+    height: var(--space-4);
+  }
+  .buzz-radio[data-checked],
+  .buzz-checkbox:is([data-checked], [data-indeterminate]) {
+    background: var(--affordance-prominent);
+    border-color: var(--affordance-prominent);
+  }
+  .buzz-radio-indicator {
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--text-on-prominent);
+  }
+  .buzz-radio[data-disabled],
+  .buzz-checkbox[data-disabled] {
+    background: var(--affordance-disabled);
+    color: var(--text-unavailable);
+  }
+  /* Text-only choices retain a full-tile radio hit target and focus ring. */
+  .buzz-choice[data-variant="tile"] {
+    min-height: var(--size-control-lg);
+    padding-block: max(
+      var(--space-1),
+      calc((var(--size-control-lg) - 1lh - 2px) / 2)
+    );
+    position: relative;
+    justify-content: center;
+  }
+  .buzz-radio[data-variant="tile"] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+  }
+  html[data-keyboard-navigation]
+    :is(
+      .buzz-input,
+      .buzz-textarea,
+      .buzz-radio,
+      .buzz-checkbox
+    ):focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .buzz-select[data-variant="field"] {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .buzz-select-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    text-align: start;
+    cursor: pointer;
+  }
+  .buzz-select-value-content {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    flex: 1;
+    gap: var(--space-row-gap);
+  }
+  .buzz-select-value-text {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  /* Agent cards keep inheritance visible without truncating the source text. */
+  .buzz-select-value-suffix {
+    flex: none;
+    white-space: pre;
+  }
+  .buzz-select-leading {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    inline-size: var(--space-5);
+    block-size: var(--space-5);
+  }
+  .buzz-select[data-appearance="link"] .buzz-button {
+    @apply text-body-sm;
+    align-items: flex-end;
+    min-height: var(--space-6);
+    padding: 0;
+  }
+  /* Artwork provides its own visual inset; keep its edge closer to the frame. */
+  .buzz-select .buzz-button:has(.buzz-select-leading),
+  .buzz-select .buzz-select-trigger:has(.buzz-select-leading) {
+    padding-inline-start: var(--space-2);
+  }
+  /* Give the trailing caret more breathing room than the leading artwork. */
+  .buzz-select[data-variant="compact"]:not([data-appearance="link"])
+  .buzz-button:has(.buzz-select-leading) {
+    padding-inline-end: var(--space-3);
+  }
+  .buzz-select-value {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .buzz-select-trigger > :last-child {
+    display: flex;
+    flex-shrink: 0;
+  }
+  /* Without a chevron the value is last: it shrinks and stays one line. */
+  .buzz-select-trigger > .buzz-select-value:last-child {
+    display: block;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* The value and caret identify row choices; their boundary stays quiet. */
+  .buzz-select[data-variant="compact"] {
+    display: grid;
+    min-width: 0;
+  }
+  .buzz-select[data-variant="compact"] .buzz-button {
+    --interaction-border: var(--border-standard);
+    min-width: 0;
+    max-width: 100%;
+    color: var(--text-standard);
+  }
+  .buzz-select[data-variant="compact"]
+    .buzz-button:is(:disabled, [data-disabled]):not([data-loading]) {
+    color: var(--text-unavailable);
+  }
+  .buzz-select[data-variant="compact"] .buzz-button-label {
+    min-width: 0;
+    width: 100%;
+  }
+  .buzz-select[data-variant="compact"] .buzz-select-value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .buzz-select[data-variant="compact"] .buzz-select-value-content + span {
+    display: flex;
+    flex-shrink: 0;
+  }
+  .buzz-select-popup[data-variant="compact"] {
+    min-width: min(
+      max(var(--anchor-width), 11.25rem),
+      calc(100vw - var(--space-6))
+    );
+    overflow-wrap: anywhere;
+  }
+  /* Options with descriptions wrap within a menu's width, as menus do. */
+  .buzz-select-popup[data-variant="compact"]:has(
+    .buzz-select-option-description
+  ) {
+    max-width: min(20rem, var(--available-width), calc(100vw - var(--space-4)));
+  }
+  .buzz-select-indicator {
+    flex-shrink: 0;
+  }
+  .buzz-select-indicator:not([data-selected]) {
+    visibility: hidden;
+  }
+  .buzz-dropdown-chevron {
+    transform: rotate(0deg);
+    transition: transform var(--duration-state) var(--easing-settle);
+  }
+  [aria-expanded="true"] .buzz-dropdown-chevron {
+    transform: rotate(180deg);
+  }
+  html[data-keyboard-navigation] .buzz-dropdown-chevron {
+    transition: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .buzz-dropdown-chevron {
+      transition: none;
+    }
+  }
+  .buzz-select-positioner {
+    z-index: var(--layer-popover);
+  }
+  .buzz-select-popup[data-variant="field"] {
+    width: var(--anchor-width);
+    overflow-wrap: anywhere;
+  }
+  /* Roughly four avatar-and-detail rows plus search. The viewport may make
+     the list shorter; keep search fixed and every result scrollable. */
+  .buzz-select-popup[data-combobox-size="compact"] {
+    display: flex;
+    flex-direction: column;
+    max-height: min(20rem, var(--available-height));
+    overflow: hidden;
+  }
+  .buzz-select-popup[data-combobox-size="compact"] > :not([role="listbox"]) {
+    flex-shrink: 0;
+  }
+  .buzz-select-popup[data-combobox-size="compact"] > [role="listbox"] {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .buzz-combobox-empty:not(:empty) {
+    padding: var(--space-2) var(--space-3);
+    color: var(--text-subtle);
+  }
+  .buzz-combobox-option {
+    align-items: start;
+  }
+  .buzz-combobox-item-content {
+    display: grid;
+    gap: var(--space-1);
+    flex: 1;
+    min-width: 0;
+  }
+  .buzz-combobox-indicator {
+    flex-shrink: 0;
+    padding-top: var(--space-1);
+  }
+  .buzz-combobox-indicator:not([data-selected]) {
+    visibility: hidden;
+  }
+  .buzz-select-option[data-disabled] {
+    color: var(--text-unavailable);
+    cursor: not-allowed;
+  }
+  .buzz-select-option[data-disabled] .buzz-select-option-description {
+    color: inherit;
+  }
+  .buzz-select-value[data-placeholder] {
+    color: var(--text-metadata);
+  }
+  .buzz-select
+    :is(:disabled, [data-disabled])
+    .buzz-select-value[data-placeholder] {
+    color: inherit;
+  }
+
+  .buzz-input-group {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    width: 100%;
+    min-height: var(--size-control);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    padding-inline: var(--space-control-inset);
+    background: var(--surface-inset);
+    color: var(--text-subtle);
+  }
+  .buzz-input-group:has(.buzz-input-trailing) {
+    padding-inline-end: calc(var(--space-1) - 1px);
+  }
+  /* Leading actions already reserve their own hit area, like trailing actions. */
+  .buzz-input-group:has(.buzz-input-leading > .buzz-button) {
+    padding-inline-start: calc(var(--space-1) - 1px);
+  }
+  .buzz-input-group > .buzz-input {
+    flex: 1;
+    min-width: 0;
+    width: 0;
+    min-height: calc(var(--size-control) - 2px);
+    border: 0;
+    border-radius: 0;
+    padding-inline: 0;
+    background: transparent;
+  }
+  .buzz-input-group[data-wrap] {
+    flex-wrap: wrap;
+    padding-block: var(--space-2);
+  }
+  .buzz-input-group[data-wrap] > .buzz-input {
+    flex-basis: min(12ch, 100%);
+    min-height: 1lh;
+    padding-block: 0;
+  }
+  .buzz-input-leading {
+    display: flex;
+    flex-shrink: 0;
+  }
+  .buzz-input-trailing {
+    display: flex;
+    min-width: var(--size-control-sm);
+    flex-shrink: 0;
+  }
+  .buzz-input-group:has(input:is([data-invalid], [aria-invalid="true"])) {
+    --border: var(--border-danger);
+  }
+  .buzz-input-group:has(input:disabled) {
+    background: var(--affordance-disabled);
+    color: var(--text-unavailable);
+  }
+  .buzz-input-group input::-webkit-search-cancel-button {
+    display: none;
+  }
+  html[data-keyboard-navigation] .buzz-input-group > .buzz-input:focus-visible {
+    outline-offset: 0;
+  }
+  /* A chip: a choice that reads as a label until hovered or opened. Its value
+     opens the list, so the browse button is dropped. */
+  .buzz-input-group[data-appearance="chip"] {
+    padding-inline: var(--space-control-inset);
+    background: transparent;
+  }
+  .buzz-input-group[data-appearance="chip"]:is(:hover, [data-popup-open]) {
+    background: var(--surface-hover);
+  }
+  .buzz-input-group[data-appearance="chip"] > .buzz-input-trailing {
+    display: none;
+  }
+  .buzz-input-group[data-appearance="chip"] > .buzz-input {
+    caret-color: transparent;
+    cursor: pointer;
+  }
+  .buzz-input-group[data-appearance="chip"]:focus-within {
+    --border: transparent;
+  }
+  html[data-keyboard-navigation]
+    .buzz-input-group[data-appearance="chip"]:focus-within {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
+  }
+  /* A title field: the value set as a page title, with no field around it. */
+  .buzz-input:where([data-appearance="title"]) {
+    --border: transparent;
+    @apply text-title;
+    min-height: 3.5rem;
+    padding-inline: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  .buzz-input[data-appearance="heading"] {
+    display: block;
+    @apply text-heading;
+    min-height: 0;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    text-align: inherit;
+  }
+  .buzz-input[data-appearance="title"]::placeholder {
+    color: var(--text-unavailable);
+  }
+
+  .buzz-input:where(
+    :not([data-appearance="title"], [data-appearance="heading"])
+  ):where(:focus, [data-popup-open]),
+  .buzz-textarea:where(:focus),
+  .buzz-input-group:where(:focus-within) {
+    --border: var(--interaction-border);
+  }
+  /* Title edits stay visually inline on pointer/autofocus entry. Keep a
+     perimeter cue when navigating these borderless inputs with the keyboard. */
+  html[data-keyboard-navigation]
+  .buzz-input:is([data-appearance="title"], [data-appearance="heading"]):focus {
+    --border: var(--interaction-border);
+  }
+  html[data-keyboard-navigation]
+    :is(.buzz-input, .buzz-textarea, .buzz-input-group) {
+    transition: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .buzz-input,
+    .buzz-textarea,
+    .buzz-input-group {
+      transition: none;
+    }
+  }
+}
+
+@layer components {
+  .buzz-calendar {
+    @apply text-body-sm;
+    padding: var(--space-3);
+    color: var(--text-standard);
+    width: max-content;
+  }
+  .buzz-calendar .rdp-months {
+    position: relative;
+  }
+  .buzz-calendar .rdp-month_caption {
+    @apply text-label-sm;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: var(--size-control-sm);
+    margin-bottom: var(--space-2);
+  }
+  .buzz-calendar .rdp-nav {
+    position: absolute;
+    inset: 0 0 auto;
+    display: flex;
+    justify-content: space-between;
+    pointer-events: none;
+  }
+  .buzz-calendar .rdp-month_grid {
+    border-collapse: collapse;
+  }
+  .buzz-calendar .rdp-weekday {
+    @apply text-caption;
+    color: var(--text-subtle);
+    text-align: center;
+    height: var(--size-control-sm);
+  }
+  .buzz-calendar .rdp-day {
+    padding: var(--space-half);
+    text-align: center;
+  }
+  .buzz-calendar :is(.rdp-day_button, .rdp-button_previous, .rdp-button_next) {
+    @apply text-body-sm;
+    display: grid;
+    place-items: center;
+    width: var(--size-control-sm);
+    height: var(--size-control-sm);
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    pointer-events: auto;
+  }
+  .buzz-calendar .rdp-outside {
+    color: var(--text-subtle);
+  }
+  .buzz-calendar .rdp-today .rdp-day_button {
+    background: var(--affordance-subtle);
+  }
+  .buzz-calendar button:hover:not(:disabled) {
+    background: var(--affordance-subtle-hover);
+  }
+  .buzz-calendar .rdp-selected .rdp-day_button {
+    background: var(--affordance-prominent);
+    color: var(--text-on-prominent);
+  }
+  .buzz-calendar button:disabled {
+    color: var(--text-unavailable);
+    cursor: not-allowed;
+  }
+}

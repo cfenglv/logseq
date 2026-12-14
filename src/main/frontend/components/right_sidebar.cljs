@@ -4,6 +4,7 @@
             [clojure.string :as string]
             [frontend.components.block.breadcrumb :as block-breadcrumb]
             [frontend.components.block.breadcrumb-model :as breadcrumb-model]
+            [frontend.components.buzz-workspace :as buzz-workspace]
             [frontend.components.cmdk.core :as cmdk]
             [frontend.components.icon :as icon]
             [frontend.components.onboarding :as onboarding]
@@ -564,13 +565,30 @@
                  blocks)
         sidebar-open? (rfx/use-sub [:ui/sidebar-open?])
         width (rfx/use-sub [:ui/sidebar-width])
-        repo (rfx/use-sub [:git/current-repo])]
+        repo (rfx/use-sub [:git/current-repo])
+        workspace? (buzz-workspace/enabled?)
+        {:keys [agent?]} (hooks/use-atom-value buzz-workspace/session)]
     [:div#right-sidebar.cp__right-sidebar.h-screen
      {:class (if sidebar-open? "open" "closed")
       :style {:width width}}
      (sidebar-resizer sidebar-open? "right-sidebar" :west)
      (when sidebar-open?
-       (sidebar-inner repo t blocks))]))
+       [:<>
+        (when workspace?
+          [:div.cp__right-sidebar-topbar.ls-workspace-side-tabs.flex.gap-1.px-3.pt-2
+           {:on-key-down buzz-workspace/keep-control-enter!}
+           (shui/button {:size :sm :variant (if agent? :ghost :secondary)
+                         :aria-pressed (not agent?)
+                         :on-click #(swap! buzz-workspace/session assoc :agent? false)}
+                        (t :workspace.agent/notes))
+           (shui/button {:size :sm :variant (if agent? :secondary :ghost)
+                         :aria-pressed (boolean agent?)
+                         :on-click #(swap! buzz-workspace/session assoc :agent? true)}
+                        (t :workspace.agent/title))])
+        (cond
+          (not (and workspace? agent?)) (sidebar-inner repo t blocks)
+          (buzz-workspace/workspace-ui?) (buzz-workspace/agent-sidebar)
+          :else [:div.cp__right-sidebar-scrollable (buzz-workspace/agent-panel repo)])])]))
 
 (def sidebar
   (let [memo-class (react/memo

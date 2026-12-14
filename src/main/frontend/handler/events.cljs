@@ -108,7 +108,8 @@
           (js/setTimeout
            (fn []
              (cond
-               (not= repo (state/get-current-repo))
+               (or (not= repo (state/get-current-repo))
+                   (and (util/electron?) (state/get-state :graph/loading?)))
                (reset! *search-index-build-timeout nil)
 
                (state/input-idle? repo :diff 5000)
@@ -352,21 +353,24 @@
 (defevent! :editor/save-code-editor [_]
   (code-handler/save-code-editor!))
 
-(defevent! :editor/focus-code-editor [[_ editing-block container]]
-  (when-let [^js cm (util/get-cm-instance container)]
-    (when-not (.hasFocus cm)
-      (let [cursor-pos (some-> (state/get-state :editor/cursor-range) count)
-            direction (:block.editing/direction editing-block)
-            pos (:block.editing/pos editing-block)
-            to-line (case direction
-                      :up (.lastLine cm)
-                      (case pos
-                        :max (.lastLine cm)
-                        0))]
-                 ;; move to friendly cursor
-        (doto cm
-          (.focus)
-          (.setCursor to-line (or cursor-pos 0)))))))
+(defevent! :editor/focus-code-editor [[_ editing-block ^js container]]
+  (let [wrap (some-> container (.querySelector ".ls-code-editor-wrap"))]
+    (if-let [^js edit-source (some-> wrap (.querySelector ".edit-mermaid-source"))]
+      (when (#{:up :down} (:block.editing/direction editing-block))
+        (.click edit-source))
+      (when-let [^js cm (util/get-cm-instance wrap)]
+        (when-not (.hasFocus cm)
+          (let [cursor-pos (some-> (state/get-state :editor/cursor-range) count)
+                direction (:block.editing/direction editing-block)
+                pos (:block.editing/pos editing-block)
+                to-line (case direction
+                          :up (.lastLine cm)
+                          (case pos
+                            :max (.lastLine cm)
+                            0))]
+            (doto cm
+              (.focus)
+              (.setCursor to-line (or cursor-pos 0)))))))))
 
 (defevent! :editor/toggle-children-number-list [[_ block]]
   (when block

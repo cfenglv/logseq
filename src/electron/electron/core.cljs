@@ -28,6 +28,7 @@
                                     decode-protected-assets-schema-path send-to-renderer]
              :as utils]
             [electron.window :as win]
+            [electron.workspace :as workspace]
             [lambdaisland.glogi :as log]
             [logseq.common.config :as common-config]
             [logseq.publishing.export :as publish-export]
@@ -546,6 +547,8 @@
                             ;; at every app open
                             {:scheme     FILE_LSP_SCHEME
                              :privileges (assoc privileges :codeCache true)}
+                            {:scheme "buzz-media"
+                             :privileges {:standard true :secure true :supportFetchAPI true}}
                             {:scheme     FILE_ASSETS_SCHEME
                              ;; Absolute filesystem URLs have an empty host.
                              ;; Chromium's standard custom schemes require a
@@ -571,6 +574,7 @@
                                            (fn []
                                              (embedding-server/stop!)
                                              (.quit app))))))
+      (workspace/install! app)
       (on-app-ready! app))))
 
 (defn- <run-current-teardown!

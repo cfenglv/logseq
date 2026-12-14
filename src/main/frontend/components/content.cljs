@@ -3,6 +3,7 @@
             [clojure.string :as string]
             [electron.ipc :as ipc]
             [frontend.commands :as commands]
+            [frontend.components.buzz-workspace :as workspace]
             [frontend.components.block.comments-model :as comments-model]
             [frontend.components.editor :as editor]
             [frontend.components.export :as export]
@@ -243,6 +244,12 @@
               (t :editor.template/unlink-source))))))
 
          (shui/dropdown-menu-separator)
+
+         (when (workspace/workspace-ui?)
+           (shui/dropdown-menu-item
+            {:on-click #(do (state/hide-custom-context-menu!)
+                            (workspace/add-graph-source! (state/get-current-repo) block-id "graph"))}
+            (t :workspace.agent/add-source)))
 
          (shui/dropdown-menu-item
           {:key "Open in sidebar"

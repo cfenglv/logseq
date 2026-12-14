@@ -1,6 +1,7 @@
 (ns frontend.worker.handler.property
   "Property and class operations for the db worker."
   (:require [clojure.walk :as walk]
+            [clojure.string :as string]
             [datascript.core :as d]
             [datascript.impl.entity :as de]
             [frontend.common.thread-api :refer [def-thread-api]]
@@ -17,6 +18,7 @@
             [logseq.db.frontend.entity-util :as entity-util]
             [logseq.db.frontend.property :as db-property]
             [logseq.outliner.core :as outliner-core]
+            [logseq.outliner.op :as outliner-op]
             [logseq.outliner.property :as outliner-property]
             [logseq.outliner.validate :as outliner-validate]))
 
@@ -428,6 +430,92 @@
   [repo opts]
   (when-let [conn (worker-state/get-datascript-conn repo)]
     (get-all-properties @conn opts)))
+
+(defn- workspace-field [db field]
+  (let [token (string/replace-first (string/trim field) #"^:" "")
+        property (if (string/includes? token "/")
+                   (d/entity db (keyword token))
+                   (let [items (->> (d/datoms db :avet :block/name (string/lower-case token))
+                                    (map #(d/entity db (:e %))) (filter ldb/property?))]
+                     (when (= 1 (count items)) (first items))))]
+    (when (and (ldb/property? property) (not (ldb/recycled? property))
+               (or (not (ldb/built-in? property)) (= :logseq.property/status (:db/ident property))))
+      property)))
+
+(defn- field-display [v]
+  (if (de/entity? v)
+    (or (db-property/property-value-content v) (some-> (:db/ident v) name) (str (:block/uuid v)))
+    v))
+
+(defn- field-input [db property options v]
+  (let [s (str v)
+        token (string/lower-case (string/trim s))
+        type (:logseq.property/type property)]
+    (cond
+      (seq options)
+      (let [hits (filter (fn [opt]
+                           (let [ident (some-> (:db/ident opt) name (string/replace #"^status\." ""))]
+                             (some #(and % (= token (string/lower-case (str %))))
+                                   [(field-display opt) ident (:block/uuid opt)]))) options)]
+        (when-not (= 1 (count hits))
+          (throw (js/Error. (str "Choose an available value: " (string/join ", " (map field-display options))))))
+        (first hits))
+      (= :number type) (let [n (js/Number s)]
+                         (when (or (string/blank? s) (not (js/Number.isFinite n))) (throw (js/Error. "A number is required."))) n)
+      (= :checkbox type) (case token "true" true "false" false (throw (js/Error. "Choose true or false.")))
+      (contains? #{:node :date :asset} type)
+      (let [v (or (when (parse-uuid s) (d/entity db [:block/uuid (parse-uuid s)])) (ldb/get-page db s))]
+        (when-not (and (:block/uuid v) (not (ldb/hidden? v))
+                       (case type :date (ldb/journal? v) :asset (ldb/asset? v) true))
+          (throw (js/Error. "Choose an existing value in this graph."))) v)
+      (= :datetime type)
+      (let [ms (if (re-matches #"-?\d+" s) (js/Number s) (js/Date.parse s))]
+        (when-not (js/Number.isFinite ms) (throw (js/Error. "Provide an ISO date and time."))) ms)
+      (contains? #{:json :map} type)
+      (let [data (js->clj (js/JSON.parse s))]
+        (when (and (= type :map) (not (map? data))) (throw (js/Error. "A JSON object is required.")))
+        (if (= type :map) data s))
+      (contains? #{:default :url :string nil} type) s
+      :else (throw (js/Error. (str "This field requires its native editor: " (name type)))))))
+
+(def-thread-api :thread-api/workspace-property-change
+  [repo block-id field op input expected]
+  (let [conn (worker-state/get-datascript-conn repo)
+        db @conn
+        block (d/entity db [:block/uuid block-id])
+        property (workspace-field db field)
+        ident (:db/ident property)]
+    (when-not (and (:block/page block) (not (ldb/hidden? block)) property)
+      (throw (js/Error. "Block or editable property unavailable.")))
+    (when (and (= ident :logseq.property/status)
+               (not (ldb/class-instance? (d/entity db :logseq.class/Task) block)))
+      (throw (js/Error. "Choose a task for its status.")))
+    (let [many? (= :db.cardinality/many (:db/cardinality property))
+          current (get block ident)
+          old (if many? (sort-by #(str (field-display %)) current) (when (some? current) [current]))
+          fingerprint (pr-str (sort (map #(pr-str [(when (de/entity? %) (:block/uuid %)) (field-display %)]) old)))
+          options (db-property/get-closed-property-values db ident)
+          values (mapv #(field-input db property options %) input)
+          equal-value? (fn [x y] (if (and (de/entity? x) (de/entity? y)) (= (:db/id x) (:db/id y))
+                                   (= (field-display x) (field-display y))))
+          desired (if many?
+                    (case op
+                      "add" (into (vec old) (remove #(some (partial equal-value? %) old) values))
+                      "remove" (remove #(some (partial equal-value? %) values) old)
+                      "replace" values
+                      (throw (js/Error. "Specify add, remove or replace for a multi-value property.")))
+                    (do (when-not (and (= op "set") (= 1 (count values))) (throw (js/Error. "Choose one value."))) values))
+          out-value (fn [v] (if (de/entity? v)
+                              (if (or (seq options) (contains? #{:node :date :asset} (:logseq.property/type property)))
+                                (:db/id v) (field-display v)) v))
+          native-value (if many? (when (seq desired) (mapv out-value desired)) (out-value (first desired)))]
+      (when expected
+        (when-not (= expected fingerprint)
+          (throw (js/Error. (str "Property changed since preview. Current value: " (string/join ", " (map field-display old))))))
+        (outliner-op/apply-ops! conn [[:batch-set-property [[block-id] ident native-value
+                                                           {:entity-id? (boolean (or (seq options) (de/entity? (first values))))}]]] {}))
+      {:id (str block-id) :label (:block/title block) :field (subs (str ident) 1)
+       :name (:block/title property) :old (mapv field-display old) :new (mapv field-display desired) :expected fingerprint})))
 
 (def-thread-api :thread-api/validate-property-value
   [repo {:keys [property value]}]

@@ -1,0 +1,322 @@
+/* Shared panel content; pages choose the surrounding layout and dividers. */
+.cardLayout {
+  min-width: 0;
+  min-height: 0;
+}
+.card {
+  --space-panel-inset: var(--space-5);
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  font-size: var(--text-body-sm);
+  line-height: var(--text-body-sm--line-height);
+  letter-spacing: var(--text-body-sm--letter-spacing);
+  color: var(--text-standard);
+}
+.content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+.frame {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0px);
+  /* Bound intrinsic sizing so editing does not remeasure retained conversations. */
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  position: relative;
+  overflow: clip;
+}
+.frame:has(> [data-panel-dock]:not([hidden], [data-closing])) {
+  grid-template-columns: minmax(0, 1fr) minmax(
+      0,
+      max(18.75rem, var(--secondary-panel-width, 26.25rem))
+    );
+}
+.page {
+  min-width: 0;
+  min-height: 0;
+}
+/* Only the frame and dock read the split width; see Channels .board. */
+.page,
+.dock > * {
+  --secondary-panel-width: initial;
+}
+.dock {
+  width: max(18.75rem, var(--secondary-panel-width, 26.25rem));
+  position: relative;
+  border-inline-start: 1px solid var(--border-standard);
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+@media (max-width: 62.5rem) {
+  .frame,
+  .frame:has(> [data-panel-dock]:not([hidden], [data-closing])) {
+    grid-template-columns: minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .dock > [data-panel-resize] {
+    display: none;
+  }
+  .dock {
+    --panel-motion-duration: var(--duration-panel-enter);
+    --panel-motion-distance: 100%;
+    --panel-motion-exit-duration: var(--duration-fast);
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(26.25rem, 100%);
+    z-index: 2;
+    box-shadow: var(--elevation-dock);
+  }
+}
+@media (max-width: 40.625rem) {
+  .dock {
+    width: 100%;
+    border-inline-start: 0;
+  }
+}
+
+/* Animate the divider with the dock, not just content over a snapped grid.
+   Stable dock width prevents its text rewrapping during the reveal. */
+.splitMotion:has(> .motion) {
+  transition: grid-template-columns var(--duration-fast) var(--easing-enter);
+}
+.splitMotion:has(> .motion:not([hidden], [data-closing])) {
+  transition-duration: var(--duration-panel-enter);
+}
+html:is([data-keyboard-input], [data-sidebar-resizing])
+  .splitMotion:has(> .motion) {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .splitMotion:has(> .motion) {
+    transition: none;
+  }
+}
+
+/* Short desktop travel; overlay layouts use the full panel width. */
+.motion {
+  opacity: 1;
+  transform: none;
+  transition:
+    transform var(--panel-motion-duration, var(--duration-panel-enter))
+    var(--easing-enter),
+    opacity var(--panel-motion-duration, var(--duration-panel-enter))
+    var(--easing-enter);
+}
+.motion[data-closing] {
+  opacity: 0;
+  transform: var(
+    --panel-motion-offset,
+    translateX(var(--panel-motion-distance, var(--space-3)))
+  );
+  transition-duration: var(--panel-motion-exit-duration, var(--duration-fast));
+  pointer-events: none;
+}
+@starting-style {
+  .motion {
+    opacity: 0;
+    transform: var(
+      --panel-motion-offset,
+      translateX(var(--panel-motion-distance, var(--space-3)))
+    );
+  }
+}
+html[data-keyboard-input] .motion {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .motion {
+    transform: none;
+    transition-property: opacity;
+  }
+  .motion[data-closing] {
+    transform: none;
+  }
+  @starting-style {
+    .motion {
+      transform: none;
+    }
+  }
+}
+
+.resize[data-panel-resize] {
+  position: absolute;
+  inset: 0 auto 0 -1px;
+  /* Keep the hit target inside the dock, clear of the main pane's scrollbar. */
+  margin: 0;
+  /* The border starts one pixel before the dock's content box. */
+  translate: 0.5px 0;
+}
+
+.resize[data-panel-resize]::after {
+  left: 0;
+}
+
+/* Inline feature details reuse the same panel header and motion as target drill-ins. */
+.subviewStage {
+  --space-panel-inset: var(--space-5);
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.subviewBase {
+  height: 100%;
+  min-height: 0;
+}
+.subview,
+.inlineSubview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface-panel);
+}
+.subview {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.subviewBase,
+.subview {
+  opacity: 1;
+  transform: none;
+  transition:
+    transform var(--duration-panel-enter) var(--easing-enter),
+    opacity var(--duration-panel-enter) var(--easing-enter);
+}
+.subviewBase[data-covered] {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateX(calc(-1 * var(--space-3)));
+}
+@starting-style {
+  .subview {
+    opacity: 0;
+    transform: translateX(var(--space-3));
+  }
+}
+html[data-keyboard-input] :is(.subviewBase, .subview) {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .subviewBase,
+  .subview,
+  .subviewBase[data-covered] {
+    transform: none;
+    transition-property: opacity;
+  }
+  @starting-style {
+    .subview {
+      transform: none;
+    }
+  }
+}
+
+.workspace {
+  background: var(--surface-panel);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.workspace > header {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+.workspace > header [class="panel-header-title"] {
+  overflow: hidden;
+}
+.workspace > header [class="panel-header-actions"] {
+  flex-shrink: 0;
+}
+.workspaceBody {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.workspacePane {
+  display: grid;
+  grid-area: 1 / 1;
+  min-height: 0;
+  min-width: 0;
+}
+.workspacePane[data-covered] {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+/* Covered tabs share this grid cell, so visibility alone still lays out every
+   retained tab whenever the workspace resizes. Skip their layout and resize
+   observation until shown; scroll offsets and state are retained. A leaving
+   pane stays rendered for its push-under animation. */
+.workspacePane[data-covered]:not([data-leaving]) {
+  content-visibility: hidden;
+}
+/* A thread opened in the main pane pushes across the conversation, which
+   drifts back underneath until the thread lands. Travelling the whole pane
+   needs longer and a gentler start than a panel entrance. Only transform and
+   opacity animate, so the compositor keeps the slide smooth while the thread
+   renders. */
+.workspaceBody {
+  --workspace-push-duration: 300ms;
+  --workspace-push-easing: cubic-bezier(0.2, 0, 0, 1);
+}
+.workspaceBody:has(> [data-entering]) {
+  overflow: clip;
+}
+.workspacePane[data-entering] {
+  z-index: 1;
+  background: var(--surface-panel);
+  box-shadow: var(--elevation-dock);
+  animation: workspace-push-in var(--workspace-push-duration)
+    var(--workspace-push-easing);
+}
+.workspacePane[data-leaving][data-covered] {
+  visibility: visible;
+  animation: workspace-push-under var(--workspace-push-duration)
+    var(--workspace-push-easing) forwards;
+}
+@keyframes workspace-push-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes workspace-push-under {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0.6;
+    transform: translateX(-20%);
+  }
+}
+.tabDetail {
+  --space-panel-inset: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.paneToggle {
+  display: flex;
+  border-inline-start: 1px solid var(--border-standard);
+  padding-inline-start: var(--space-1);
+}
+
+.workspaceIdentity {
+  min-width: 0;
+  max-width: 100%;
+}

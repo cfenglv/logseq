@@ -24,6 +24,7 @@
             [frontend.components.block.status-history :as block-status-history]
             [frontend.components.block.sync-conflict :as block-sync-conflict]
             [frontend.components.block.video :as block-video]
+            [frontend.components.buzz-workspace :as workspace]
             [frontend.components.icon :as icon-component]
             [frontend.components.lazy-editor :as lazy-editor]
             [frontend.components.literature :as literature-component]
@@ -43,6 +44,7 @@
             [frontend.extensions.highlight :as highlight]
             [frontend.extensions.latex :as latex]
             [frontend.extensions.lightbox :as lightbox]
+            [frontend.extensions.mermaid :as mermaid]
             [frontend.extensions.pdf.assets :as pdf-assets]
             [frontend.extensions.sci :as sci]
             [frontend.extensions.video :as video]
@@ -4064,16 +4066,14 @@
   [config block query-block]
   (let [query-block-uuid (:block/uuid query-block)
         current-query-block (db-hooks/use-block query-block-uuid)
-        query (:block/title current-query-block)
-        result (common-util/safe-read-string {:log-error? false} query)
-        advanced-query? (map? result)]
+        [dsl? q] (when current-query-block (query-builder-component/block-query-input (:block/title current-query-block)))]
     (when current-query-block
       [:div {:style {:padding-left 42}}
-       (query/custom-query (wrap-query-components (assoc config
-                                                    :dsl-query? (not advanced-query?)
-                                                    :cards? (cards-block? block)))
-         (if advanced-query? result {:builder nil
-                                     :query (query-builder-component/sanitize-q query)}))])))
+       (when (and (workspace/dashboard-enabled?) (not (:custom-query? config)))
+         (shui/button {:variant :ghost :size :sm :on-click (fn [event] (.stopPropagation event) (workspace/pin-query! block))}
+                      (shui/tabler-icon "pin" {:size 14}) (t :workspace.dashboard/pin-query)))
+       (query/custom-query (wrap-query-components (assoc config :dsl-query? dsl? :cards? (cards-block? block))) q)])))
+
 
 (defn- build-block
   [config block* {:keys [navigated?]}]
@@ -4842,12 +4842,15 @@
 
 (defn- get-code-mode-by-lang
   [lang]
-  (some (fn [m] (when (= (.-name m) lang) (.-mode m))) js/window.CodeMirror.modeInfo))
+  (if (mermaid/language? lang)
+    "null"
+    (some (fn [m] (when (= (.-name m) lang) (.-mode m))) js/window.CodeMirror.modeInfo)))
 
 (hsx/defc src-lang-picker
   [block on-select!]
   (when-let [langs (map (fn [m] (.-name m)) js/window.CodeMirror.modeInfo)]
-    (let [options (map (fn [lang] {:label lang :value lang}) langs)]
+    (let [options (conj (mapv (fn [lang] {:label lang :value lang}) langs)
+                        {:label (t :editor/mermaid-language) :value mermaid/language})]
       (select/select {:items options
                       :input-default-placeholder (t :editor/code-language-placeholder)
                       :on-chosen
@@ -4862,16 +4865,19 @@
   [config options]
   (let [block (or (:code-block config) (:block config))
         container-id (:container-id config)
-        editor-id (hooks/use-memo #(str (random-uuid)) [(:block/uuid block)])
+        {:keys [lines language]} options
+        code (if lines (apply str lines) (:block/title block))
+        mermaid? (and (:code-block config) (mermaid/language? language))
+        editor-id (hooks/use-memo #(str (random-uuid)) [(:block/uuid block) mermaid?])
+        [editing-source? set-editing-source!] (hooks/use-state false)
+        preview? (and mermaid? (not editing-source?) (not (string/blank? code)))
         *mode-ref (hooks/use-ref nil)
         *actions-ref (hooks/use-ref nil)]
 
     (when options
       (let [html-export? (:html-export? config)
-            {:keys [lines language]} options
             attr (when language
-                   {:data-lang language})
-            code (if lines (apply str lines) (:block/title block))]
+                   {:data-lang language})]
         (cond
           html-export?
           (highlight/html-export attr code)
@@ -4884,8 +4890,10 @@
                                 (when (dom/has-class? (.-target e) "code-editor")
                                   (dom/remove-class! (hooks/deref *actions-ref) "!opacity-100")))}
              [:div.ls-code-editor-wrap
+              {:key editor-id}
               [:div.code-block-actions
-               {:ref *actions-ref}
+               {:ref *actions-ref
+                :class (when preview? "!opacity-100")}
                (shui/button
                 {:variant :text
                  :size :sm
@@ -4896,35 +4904,58 @@
                  :on-click (fn [^js e]
                              (util/stop-propagation e)
                              (let [target (.-target e)]
-                               (shui/popup-show! target
-                                                 #(src-lang-picker block
-                                                                   (fn [lang ^js _e]
-                                                                     (when-let [^js cm (util/get-cm-instance (util/rec-get-node target "ls-block"))]
-                                                                       (if-let [mode (get-code-mode-by-lang lang)]
-                                                                         (.setOption cm "mode" mode)
-                                                                         (throw (ex-info "code mode not found"
-                                                                                         {:lang lang})))
-                                                                      (state/<invoke-db-worker :thread-api/transact
-                                                                                               (state/get-current-repo)
-                                                                                               [(ldb/kv :logseq.kv/latest-code-lang lang)]
-                                                                                               nil
-                                                                                               nil)
-                                                                      (db-property-handler/set-block-property!
-                                                                       (:db/id block) :logseq.property.code/lang lang))))
-                                                 {:align :end})))}
-                (or language (t :editor/code-language-placeholder))
+                              (p/let [_ (lazy-editor/load-code-editor!)]
+                                (shui/popup-show!
+                                 target
+                                 #(src-lang-picker
+                                   block
+                                   (fn [lang _e]
+                                     (when-let [^js cm (util/get-cm-instance (util/rec-get-node target "ls-code-editor-wrap"))]
+                                       (if-let [mode (get-code-mode-by-lang lang)]
+                                         (.setOption cm "mode" mode)
+                                         (throw (ex-info "code mode not found" {:lang lang}))))
+                                     (when (mermaid/language? lang)
+                                       (set-editing-source! (string/blank? code)))
+                                     (state/<invoke-db-worker :thread-api/transact
+                                                              (state/get-current-repo)
+                                                              [(ldb/kv :logseq.kv/latest-code-lang lang)]
+                                                              nil
+                                                              nil)
+                                     (db-property-handler/set-block-property!
+                                      (:db/id block) :logseq.property.code/lang lang)))
+                                 {:align :end}))))}
+                (if mermaid? (t :editor/mermaid-language) (or language (t :editor/code-language-placeholder)))
                 (ui/icon "chevron-down"))
+               (when preview?
+                 (shui/button
+                  {:variant :text
+                   :class "edit-mermaid-source"
+                   :size :sm
+                   :on-click (fn [e]
+                               (util/stop-propagation e)
+                               (set-editing-source! true))}
+                  (ui/icon "pencil")
+                  (t :editor/mermaid-edit-source)))
                (shui/button
                 {:variant :text
                  :size :sm
                  :on-click (fn [^js e]
                              (util/stop-propagation e)
-                             (when-let [^js cm (util/get-cm-instance (util/rec-get-node (.-target e) "ls-block"))]
-                               (util/copy-to-clipboard! (.getValue cm))
+                             (when-some [source (if preview?
+                                                 code
+                                                 (some-> (util/rec-get-node (.-target e) "ls-code-editor-wrap")
+                                                         util/get-cm-instance
+                                                         (.getValue)))]
+                               (util/copy-to-clipboard! source)
                                (notification/show! (t :notification/copied) :success)))}
                 (ui/icon "copy")
                 (t :ui/copy))]
-              (lazy-editor/editor config editor-id attr code options)
+              (if preview?
+                (mermaid/preview code)
+                (lazy-editor/editor
+                 (cond-> config mermaid? (assoc :on-code-editor-finish #(set-editing-source! false)))
+                 editor-id attr code
+                 (cond-> options mermaid? (assoc :mode "null" :autofocus editing-source?))))
               (let [options (:options options) block (:block config)]
                 (when (and (= language "clojure") (contains? (set options) ":results"))
                   (sci/eval-result code block)))]]))))))

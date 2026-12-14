@@ -48,6 +48,7 @@
       (worker-dispatch/handle-worker-fetch request env)
 
       (or (= path "/user/profile")
+          (string/starts-with? path "/chat/")
           (= path "/graphs")
           (string/starts-with? path "/graphs/"))
       (index-handler/handle-fetch index-self request)

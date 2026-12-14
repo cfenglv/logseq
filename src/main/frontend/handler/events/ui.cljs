@@ -41,7 +41,6 @@
             [frontend.util :as util]
             [frontend.util.entity :as entity]
             [goog.dom :as gdom]
-            [lambdaisland.glogi :as log]
             [logseq.common.config :as common-config]
             [logseq.common.path :as path]
             [logseq.common.util :as common-util]
@@ -430,7 +429,7 @@
     :title (if asset-block (t :asset/edit-title) (t :asset/create-title))
     :center? true}))
 
-(defevent! :asset/show-preview [[_ asset]]
+(defevent! :asset/show-preview [[_ asset page-number]]
   (when-let [asset-type-str (:logseq.property.asset/type asset)]
     (let [asset-type (keyword asset-type-str)
           image? (contains? (common-config/img-formats) asset-type)
@@ -477,25 +476,12 @@
         pdf?
         (p/let [url (assets-handler/<make-asset-url rel-path)]
           (when-let [current (pdf-assets/inflate-asset rel-path {:block asset :href url})]
+            (when (pos-int? page-number)
+              (state/set-state! :pdf/ref-highlight {:page page-number :request-id (random-uuid)}))
             (state/set-current-pdf! current)))
 
         :else
         (route-handler/redirect-to-page! (:block/uuid asset))))))
-
-(defn ensure-user-rsa-keys-if-possible!
-  []
-  (if @state/*db-worker
-    (-> (p/do!
-         (rtc-handler/<sync-auth-state-to-db-worker!)
-         (state/<invoke-db-worker :thread-api/set-db-sync-config
-                                  {:enabled? true
-                                   :ws-url (config/db-sync-ws-url)
-                                   :http-base (config/db-sync-http-base)})
-         (state/<invoke-db-worker :thread-api/db-sync-ensure-user-rsa-keys))
-        (p/catch (fn [error]
-                   (log/error :db-sync/ensure-user-rsa-keys-failed error)
-                   nil)))
-    (p/resolved nil)))
 
 (defevent! :user/fetch-info-and-graphs [[_]]
   (state/set-state! [:ui/loading? :login] false)
@@ -505,8 +491,7 @@
       (when (and session (= session (state/get-state :auth/graph-session)) (map? result))
         (state/set-user-info! result)
         (when-let [uid (user-handler/user-uuid)]
-          (sentry-event/set-user! uid)
-          (ensure-user-rsa-keys-if-possible!))
+          (sentry-event/set-user! uid))
         (when (user-handler/can-list-remote-graphs?)
           (async/<! (p->c (rtc-handler/<get-remote-graphs)))
           (when (= session (state/get-state :auth/graph-session))

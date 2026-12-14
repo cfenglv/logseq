@@ -1,3 +1,3 @@
 (ns ^:no-doc frontend.version)
 
-(defonce version "2.0.2-selfhost.8")
+(defonce version "2.0.2-selfhost.9")

@@ -2,6 +2,7 @@
   "App left sidebar"
   (:require [clojure.string :as string]
             [frontend.components.block :as block]
+            [frontend.components.buzz-workspace :as buzz-workspace]
             [frontend.components.dnd :as dnd-component]
             [frontend.components.icon :as icon]
             [frontend.components.left-sidebar-util :as sidebar-util]
@@ -316,6 +317,23 @@
           :active (and (not srs-open?) (= route-name :literature))
           :icon "books"
           :shortcut :go/shared-literature}))
+
+      (when (buzz-workspace/dashboard-enabled?)
+        (sidebar-item
+         {:class "workspace-dashboard-nav"
+          :title (t :workspace.dashboard/title)
+          :href (rfe/href :workspace-dashboard)
+          :active (= route-name :workspace-dashboard)
+          :icon "dashboard"}))
+
+      (when (buzz-workspace/enabled?)
+        (if (buzz-workspace/workspace-ui?)
+          (buzz-workspace/channel-nav route-match)
+          (sidebar-item {:class "channels-nav"
+                         :title (t :workspace.channel/title)
+                         :href (rfe/href :workspace-channel)
+                         :active (= route-name :workspace-channel)
+                         :icon "message"})))
 
       (for [nav checked-navs]
         (cond

@@ -412,6 +412,7 @@
         user-options options
         edit-block (:block config)
         code-block (:code-block config)
+        on-finish (:on-code-editor-finish config)
         config-file? (= (:file-path config) "logseq/config.edn")
         _ (state/set-state! :editor/code-mode? false)
         original-mode (get attr :data-lang)
@@ -434,9 +435,12 @@
                           {:mode mode
                            :tabIndex -1 ;; do not accept TAB-in, since TAB is bind globally
                            :extraKeys (merge {"Esc" (fn [cm]
-                                                      ;; Avoid reentrancy
-                                                      (gobj/set cm "escPressed" true)
-                                                      (save-editor! config))}
+                                                      (if on-finish
+                                                        (.blur (.getInputField cm))
+                                                        (do
+                                                          ;; Avoid reentrancy
+                                                          (gobj/set cm "escPressed" true)
+                                                          (save-editor! config))))}
                                              (when config-edit?
                                                {"':'" complete-after
                                                 "Ctrl-Space" "autocomplete"}))}
@@ -474,10 +478,10 @@
                                    ((:set-calc-lines! state) (calc/eval-lines new-code))))))
         (.on editor "blur" (fn [cm e]
                              (when e (util/stop e))
-                             (let [esc? (gobj/get cm "escPressed")]
-                               (when (or (= :file (state/get-current-route))
-                                         (not esc?))
-                                 (code-handler/save-code-editor!))
+                             (let [esc? (gobj/get cm "escPressed")
+                                   saved (when (or (= :file (state/get-current-route))
+                                                   (not esc?))
+                                           (code-handler/save-code-editor!))]
                                (state/set-block-component-editing-mode! false)
                                (state/set-state! :editor/code-block-context nil)
                                (when (and (not esc?)
@@ -485,7 +489,10 @@
                                              (:db/id edit-block)))
                                  (state/clear-edit!))
                                (vreset! *cursor-curr nil)
-                               (vreset! *cursor-prev nil))))
+                               (vreset! *cursor-prev nil)
+                               (when on-finish
+                                 (p/let [_ saved]
+                                   (on-finish))))))
         (.on editor "focus" (fn [_e]
                               (when (and
                                      (:block/uuid (state/get-edit-block))

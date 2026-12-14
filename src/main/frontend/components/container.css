@@ -53,6 +53,27 @@
   transition: none;
 }
 
+.ls-literature {
+  container: literature / inline-size;
+}
+
+@container literature (max-width: 26rem) {
+  [data-literature-library-paper] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: .25rem;
+  }
+
+  [data-literature-library-paper] > [data-literature-copy] {
+    grid-area: 2 / 1;
+    justify-self: start;
+  }
+
+  [data-literature-library-paper] > [data-literature-item-actions] {
+    grid-area: 1 / 2;
+  }
+}
+
 #main-content {
   position: relative;
   height: calc(100vh - var(--ls-headbar-height));
@@ -268,6 +289,82 @@
       .hd .more {
         @apply opacity-50;
       }
+    }
+  }
+
+  .ls-workspace-nav-group > .sidebar-content-group-inner > .hd {
+    position: relative;
+    inset-block-start: auto;
+    z-index: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 24px 32px;
+    padding: 0;
+
+    > * {
+      grid-row: 1;
+      min-width: 0;
+    }
+
+    .channels-nav {
+      grid-column: 1 / 3;
+
+      a.item {
+        background: transparent;
+      }
+    }
+
+    .ls-workspace-direct-toggle {
+      grid-column: 1 / -1;
+      display: flex;
+      height: 100%;
+      align-items: center;
+      justify-content: space-between;
+      padding-inline-start: .375rem;
+      border-radius: inherit;
+    }
+
+    .ls-workspace-group-end,
+    .ls-workspace-group-add {
+      display: grid;
+      place-items: center;
+      border-radius: inherit;
+    }
+
+    .ls-workspace-group-end {
+      grid-column: 3;
+      width: 32px;
+      height: 100%;
+      justify-items: start;
+    }
+
+    :is(.channels-nav a.item, .ls-workspace-direct-toggle > span:first-child) > .ui__icon {
+      width: 16px;
+    }
+
+    .ls-workspace-group-add {
+      grid-column: 2;
+      z-index: 1;
+      height: 24px;
+      color: var(--ls-secondary-text-color);
+    }
+
+    .more {
+      margin: 0;
+    }
+
+    /* The surrounding Navigation group has its own expanded state. */
+    [aria-expanded=false] .more {
+      rotate: none;
+      opacity: .5;
+    }
+
+    :is(button, a):focus-visible {
+      outline: 2px solid var(--ls-link-text-color);
+      outline-offset: -2px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .more { transition: none; }
     }
   }
 
@@ -536,7 +633,7 @@
   }
 
   &-btn {
-    @apply fixed bottom-4 right-4 sm:right-8 opacity-70 hover:opacity-100 z-[var(--ls-z-index-level-3)];
+    @apply absolute bottom-4 right-4 opacity-70 hover:opacity-100 z-[var(--ls-z-index-level-3)];
 
     > .inner {
       @apply rounded-full h-8 w-8 flex items-center justify-center
@@ -547,21 +644,10 @@
   }
 
   &-menu-popup {
-    @apply fixed bottom-14 right-8 z-[var(--ls-z-index-level-3)] border rounded-lg min-w-[260px] shadow;
+    @apply min-w-[250px];
 
     background-color: var(--ls-secondary-background-color, var(--rx-gray-03));
 
-    > .list-wrap {
-      @apply flex flex-col pt-3;
-
-      .it {
-        color: var(--ls-primary-text-color);
-
-        &:active, &:hover {
-          background-color: var(--ls-tertiary-background-color, var(--rx-gray-05));
-        }
-      }
-    }
   }
 
   &-handbook-btn {
@@ -591,6 +677,33 @@
 
   &.open {
     max-width: 60vw;
+  }
+
+  > .ls-workspace-side-tabs {
+    background-color: transparent;
+  }
+
+  &.open:has(> .ls-workspace-side-tabs) > .resizer {
+    left: -4px;
+    width: 8px;
+    background: transparent;
+    transition: none;
+    -webkit-app-region: no-drag;
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset-block: 0;
+      left: 50%;
+      width: 1px;
+      background: var(--ls-border-color);
+      pointer-events: none;
+    }
+
+    &:is(:hover, :focus-visible, :active)::after {
+      width: 2px;
+      background: var(--ls-link-text-color);
+    }
   }
 
   .page {

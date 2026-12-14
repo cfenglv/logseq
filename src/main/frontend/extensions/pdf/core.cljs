@@ -943,6 +943,8 @@
 (hsx/defc ^:large-vars/data-var pdf-loader
   [{:keys [url hls-file identity filename block] :as pdf-current}]
   (let [*doc-ref       (hooks/use-ref nil)
+        repo           (state/get-current-repo)
+        download-notice (assets-handler/download-notification-id repo (:block/uuid block))
         [loader-state, set-loader-state!] (hooks/use-state {:error nil :pdf-document nil :status nil})
         [hls-state, set-hls-state!] (hooks/use-state {:initial-hls nil :latest-hls nil :extra nil :loaded false :error nil})
         [doc-password, set-doc-password!] (hooks/use-state nil) ;; use nil to handle empty string
@@ -990,12 +992,24 @@
                             ;:cMapUrl       "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.9.179/cmaps/"
                             :cMapPacked true
                             :supportsMouseWheelZoomCtrlKey true
-                            :supportsMouseWheelZoomMetaKey true}]
+                            :supportsMouseWheelZoomMetaKey true}
+             open-doc$     #(get-doc$ (clj->js opts))
+             restore-doc$  #(p/do! (assets-handler/<ensure-asset-file-content! repo block)
+                                   (open-doc$))]
          (set-loader-state! {:status :loading})
-         (-> (p/let [_ (when (:enabled? (literature-handler/load-settings (state/get-current-repo)))
-                        (assets-handler/<ensure-asset-file-content! (state/get-current-repo) block))]
-               (get-doc$ (clj->js opts)))
+         (-> (if (:enabled? (literature-handler/load-settings repo))
+               (restore-doc$)
+               (-> (open-doc$)
+                   (p/catch (fn [^js error]
+                              (if (and (:logseq.property.asset/remote-metadata block)
+                                       (string/blank? (:logseq.property.asset/external-url block))
+                                       (or (= "MissingPDFException" (.-name error))
+                                           (and (= "UnexpectedResponseException" (.-name error))
+                                                (zero? (.-status error)))))
+                                (restore-doc$)
+                                (throw error))))))
              (p/then (fn [doc]
+                       (when download-notice (notification/clear! download-notice))
                        (set-loader-state! {:pdf-document doc :status :completed})))
              (p/catch #(set-loader-state! {:error %})))
          #()))
@@ -1007,6 +1021,11 @@
        (when-let [error (:error loader-state)]
          (js/console.error "[PDF loader]" (:error loader-state))
          (case (.-name error)
+           "AssetDownloadError"
+           (do
+             (notification/show! (.-message error) :error false download-notice)
+             (state/set-state! :pdf/current nil))
+
            "AssetContentMismatchError"
            (do
              (notification/show!

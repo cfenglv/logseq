@@ -24,6 +24,8 @@ Use `logseq` to inspect and edit graph entities, run Datascript queries, and con
 - `remove block`, `remove page`, `remove tag`, `remove property`
 - `query`, `query list`, `show`, `search block|page|property|tag`
 - `literature list|search|show|import|update|attach`
+- `chat channel list`, `chat member list`, `chat dm list|open`, `chat message list|send`, `chat unread list|mark-read`
+- `dashboard inbox|recent|briefing` (read-only)
 - Graph Management:
 - `graph list|create|switch|remove|validate|info|export|import|backup list|backup create|backup restore|backup remove`
 - `server list|cleanup|start|stop|restart`
@@ -127,3 +129,13 @@ Use `logseq` to inspect and edit graph entities, run Datascript queries, and con
 - `show --id` and `remove block --id` accept one positive db/id or a bracketed list such as `'[123,456]'`. Their id parser splits integers on commas or whitespace; it does not parse EDN.
 - `upsert block` enters update mode when `--id` or `--uuid` is provided.
 - If `logseq` reports that it doesn’t have read/write permission for `root-dir`, then check filesystem permissions or set `LOGSEQ_CLI_ROOT_DIR`.
+
+## Graph-scoped chat and dashboard
+
+Use the installed `logseq` from a terminal or a TUI. Give these commands the registered graph name, its CLI profile root and `--output json`. The running desktop supplies the graph membership and message signer. Enable its authenticated loopback HTTP API and use a private `workspace-api.json` (mode 0600) under that root containing its numeric `port` and already authorized `token`. Protect the token like the existing desktop API credential.
+
+1. Import with `literature import --target-page <existing page> --input <records.json>`. Use the returned Paper UUID in `literature attach --uuid <paper> --path <file.pdf>` and in `literature show --uuid <paper>`.
+2. Select the conversation ID from `chat channel list`. For a direct conversation, choose a member ID from `chat member list` and use `chat dm open --member <id>`.
+3. Send with `chat message send --conversation <id> --text <message> --ref <paper>`. Both accounts must be able to access the shared graph to open the linked paper. An accepted result includes the message ID. If delivery is uncertain, check history before sending again.
+4. Read `chat message list --conversation <id>`. Pass its `nextCursor` to `--cursor` for earlier entries. Use `--thread <root>` to read replies, or `--reply-to <message>` when sending one. Read receipts advance only with `chat unread mark-read --conversation <id> --through <message>`.
+5. Read `dashboard inbox`, `dashboard recent` or `dashboard briefing`. Module results identify disabled, empty or unavailable sources. Briefing reads the stored summary. These commands do not trigger a new model run.

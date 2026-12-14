@@ -1,3 +1,6 @@
+external handle_workspace : unit -> bool = "handleWorkspace"
+[@@mel.module "@logseq/workspace-cli"]
+
 open Cli_effect.Infix
 
 let cli_argv () =
@@ -43,7 +46,7 @@ let run app input =
               | Error err -> finalize_error err
               | Ok executed -> Cli.final_effect executed)))
 
-let () =
+let run_core () =
   let complete code = if code <> 0 then exit code in
   let fail exn =
     prerr_endline (Printexc.to_string exn);
@@ -56,3 +59,5 @@ let () =
     with exn -> Cli_effect.error exn
   in
   Cli_effect.on_any task complete fail
+
+let () = if not (handle_workspace ()) then run_core ()

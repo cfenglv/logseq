@@ -307,13 +307,23 @@
 (defn <rtc-start!
   [repo & {:keys [_stop-before-start?] :as _opts}]
   (p/let [_ (<wait-for-db-worker-ready!)]
-    (if (should-start-rtc? repo)
+    (cond
+      ;; The old repo remains current while Electron replaces its worker.
+      ;; The restored graph schedules its own RTC start.
+      (and (util/electron?)
+           (or (state/get-state :graph/loading?)
+               (not= repo (state/get-current-repo))))
+      nil
+
+      (should-start-rtc? repo)
       (do
         (log/info :db-sync/start {:repo repo})
         (p/let [_ (<sync-auth-state-to-db-worker!)
                 _ (state/<invoke-db-worker :thread-api/db-sync-start repo)]
           (when (:can-adopt-managed-key? (remote-graph repo))
             (<get-remote-graphs))))
+
+      :else
       (do
         (log/info :db-sync/skip-start {:repo repo :reason :graph-not-in-remote-list
                                        :remote-graphs-loading? (:rtc/loading-graphs? (state/get-state))})
@@ -454,7 +464,7 @@
         graphs))
 
 (defn <get-remote-graphs
-  []
+  [& {:keys [ensure-server-keys?] :or {ensure-server-keys? true}}]
   (let [base (http-base)
         session (state/get-state :auth/graph-session)
         current-session? #(= session (state/get-state :auth/graph-session))]
@@ -466,7 +476,7 @@
                            (fetch-json (str base "/graphs")
                                        {:method "GET"}
                                        {:response-schema :graphs/list}))
-                    _ (when (and (current-session?)
+                    _ (when (and ensure-server-keys? (current-session?)
                                  (not (:managed-keys-supported? resp))
                                  (not-any? :managed-key? (:graphs resp)))
                         (<ensure-user-rsa-keys-on-server! {:server-rsa-keys-exists?
@@ -556,10 +566,13 @@
         graph-uuid (some-> graph-uuid str)
         member-id (some-> member-id str)]
     (if (and base (string? graph-uuid) (string? member-id))
-      (p/let [_ (user-handler/<ensure-id&access-token!)]
-        (fetch-json (str base "/graphs/" graph-uuid "/members/" member-id)
-                    {:method "DELETE"}
-                    {:response-schema :graph-members/delete}))
+      (p/let [_ (user-handler/<ensure-id&access-token!)
+              result (fetch-json (str base "/graphs/" graph-uuid "/members/" member-id)
+                                 {:method "DELETE"}
+                                 {:response-schema :graph-members/delete})]
+        (when (:chat-revocation-pending? result)
+          (notification/show! (t :collaboration/chat-revocation-pending) :warning))
+        result)
       (p/rejected (ex-info "db-sync missing member info"
                            {:type :db-sync/invalid-member
                             :graph-uuid graph-uuid

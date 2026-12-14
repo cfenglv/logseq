@@ -28,6 +28,8 @@
         admin-token (some-> js/process .-env (aget "DB_SYNC_ADMIN_TOKEN"))
         env (doto (js-obj)
               (aset "DB" index-db)
+              (aset "DB_SYNC_CHAT_GRAPHS" (aget (.-env js/process) "DB_SYNC_CHAT_GRAPHS"))
+              (aset "DB_SYNC_CHAT_STEWARD_KEY" (aget (.-env js/process) "DB_SYNC_CHAT_STEWARD_KEY"))
               (aset "LOGSEQ_SYNC_ASSETS" assets-bucket)
               (aset "ASSET_LINK_SECRET" (:asset-link-secret cfg))
               (aset "DB_SYNC_MANAGED_KEY_SECRET" (:managed-key-secret cfg))

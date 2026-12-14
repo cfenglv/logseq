@@ -50,7 +50,9 @@
                                            :contentEncoding (aget meta "contentEncoding")
                                            :cacheControl (aget meta "cacheControl")}
                         :customMetadata (aget meta "customMetadata")})
-                 (fn [_] nil))))
+                 (fn [error]
+                   (when-not (= "ENOENT" (.-code error))
+                     (throw error))))))
        :put (fn [key body opts]
               (let [file-path (node-path/join base-dir key)
                     meta-file (meta-path file-path)

@@ -628,6 +628,12 @@
       q-str
       (str "\"" q-str "\""))))
 
+(defn block-query-input [query-text]
+  (let [parsed (common-util/safe-read-string {:log-error? false} query-text)]
+    (if (map? parsed)
+      [false parsed]
+      [true {:query (sanitize-q query-text)}])))
+
 (defn- get-q
   [block]
   (sanitize-q (or (:file-version/query-macro-title block)

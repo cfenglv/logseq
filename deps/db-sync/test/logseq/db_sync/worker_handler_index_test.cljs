@@ -291,8 +291,10 @@
          (let [request (js/Request. "http://localhost/graphs/graph-1" #js {:method "DELETE"})
                url (js/URL. (.-url request))
                hook-calls* (atom [])]
-           (-> (p/with-redefs [index/<user-has-access-to-graph? (fn [_db _graph-id _user-id]
-                                                                  (p/resolved true))
+           (-> (p/with-redefs [index/<user-is-manager? (fn [_db _graph-id _user-id]
+                                                         (p/resolved true))
+                               index/<chat-revocation-pending? (fn [_db _graph-id]
+                                                                 (p/resolved false))
                                index/<graph-delete-metadata! (fn [_db _graph-id]
                                                                (p/resolved true))
                                index/<graph-delete-index-entry! (fn [_db _graph-id]

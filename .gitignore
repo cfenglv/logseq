@@ -98,3 +98,8 @@ _build/
 /cli/_opam
 /cli/compile_commands.json
 /cli/.eglot-root
+
+# Legacy workspace bundles are rebuilt from deps/workspace.
+/resources/js/ls-buzz/
+/resources/workspace/buzz-runtime.cjs
+/resources/workspace/compiled/

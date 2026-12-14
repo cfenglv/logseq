@@ -1,0 +1,202 @@
+@reference "../../shared/styles/globals.css";
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  @apply text-body-sm;
+  color: var(--text-subtle);
+}
+.text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tooltipContent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+/* An unresolved code keeps its width; the status text beside it wraps. */
+.tooltipContent > .text {
+  flex: none;
+  max-width: 100%;
+}
+.emoji {
+  display: inline-block;
+  width: var(--user-status-emoji-size, 1.25rem);
+  height: var(--user-status-emoji-size, 1.25rem);
+  flex: 0 0 var(--user-status-emoji-size, 1.25rem);
+  object-fit: contain;
+  vertical-align: middle;
+}
+.emojiFallback {
+  white-space: nowrap;
+  font-size: var(--user-status-emoji-size, 1.25rem);
+  line-height: 1;
+  transform: translateY(var(--user-status-emoji-offset, 0px));
+}
+.fields {
+  display: grid;
+  gap: var(--space-5);
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  margin: 0;
+}
+.section {
+  display: grid;
+  gap: var(--space-2);
+}
+.expiration {
+  display: grid;
+  gap: var(--space-2);
+}
+.expirationFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  gap: var(--space-2);
+}
+.calendarPositioner {
+  z-index: var(--layer-popover);
+}
+.calendarPopup {
+  @apply floating-surface;
+  --floating-inset: var(--space-2);
+  padding: var(--space-2);
+}
+.timeOptions {
+  max-height: min(18rem, calc(var(--available-height) - var(--space-4)));
+  overflow-y: auto;
+}
+.choices {
+  display: grid;
+  margin-inline: calc(-1 * var(--space-2));
+}
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: var(--space-2);
+}
+.error {
+  color: var(--text-danger);
+  @apply text-body-sm;
+  margin: var(--space-3) 0 0;
+}
+.section > :is(button, [data-buzz-ui]) {
+  width: 100%;
+}
+
+.status[data-compact] {
+  /* Use the line's room and yield it before the adjacent name. The basis is
+     the content, so the width only sets the automatic minimum, min(width,
+     min-content): one image or glyph never shrinks, and longer values keep
+     one grapheme and an ellipsis. The percentage keeps that width out of
+     the line's intrinsic size. Shrink is shared by factor times basis, so
+     the factor is large enough that the name's share rounds to zero; at 999
+     a multi-word name still lost a fraction of a pixel and wrapped. */
+  flex: 0 1000000000 content;
+  width: min(2.5 * var(--user-status-emoji-size, 1.25rem), 100%);
+  min-width: auto;
+}
+.status[data-compact] > .emoji {
+  /* A percentage max-width lets WebKit compress an image's min-content to 0. */
+  max-width: none;
+}
+.status[data-compact] > .emojiFallback {
+  /* Clip the inline axis only, so emoji ink beyond the line box still paints. */
+  min-width: 0;
+  overflow: clip visible;
+  text-overflow: ellipsis;
+}
+
+/* biome-ignore lint/correctness/noUnknownPseudoClass: Status-owned popup portals keep their own scoped geometry. */
+:global(.buzz-menu-popup[data-status-menu]) {
+  --floating-inset: var(--space-2);
+  --interaction-row-hover: var(--affordance-subtle-hover);
+  padding: var(--space-2);
+}
+
+.status[data-size="caption"] {
+  width: 100%;
+  @apply text-caption;
+  --user-status-emoji-size: 1rem;
+  align-items: baseline;
+}
+.status[data-size="caption"] .text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ticker {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-align: start;
+}
+.tickerTrack {
+  margin-inline: auto;
+  display: flex;
+  width: max-content;
+}
+.tickerCopy {
+  flex: none;
+  white-space: nowrap;
+}
+.ticker[data-overflow] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--space-2),
+    black calc(100% - var(--space-2)),
+    transparent
+  );
+}
+.ticker[data-overflow] .tickerCopy {
+  padding-inline: var(--space-6);
+}
+.ticker[data-overflow] .tickerTrack {
+  margin-inline: 0;
+  animation: status-ticker var(--status-ticker-duration) linear infinite;
+}
+.ticker:focus-visible .tickerTrack {
+  animation-play-state: paused;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ticker:hover .tickerTrack {
+    animation-play-state: paused;
+  }
+}
+@keyframes status-ticker {
+  to {
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ticker[data-overflow] {
+    mask-image: none;
+  }
+  .ticker {
+    overflow: visible;
+  }
+  .ticker .tickerTrack,
+  .ticker[data-overflow] .tickerTrack {
+    display: block;
+    animation: none;
+    width: auto;
+  }
+  .tickerCopy {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .ticker[data-overflow] .tickerCopy {
+    padding-inline: 0;
+  }
+  .tickerCopy[aria-hidden] {
+    display: none;
+  }
+}

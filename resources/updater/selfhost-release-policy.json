@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseLineId": "selfhost-official-architecture-v1",
-  "sourceVersion": "2.0.2-selfhost.8",
-  "syntheticForwardTargetVersion": "2.0.2-selfhost.9",
+  "sourceVersion": "2.0.2-selfhost.9",
+  "syntheticForwardTargetVersion": "2.0.2-selfhost.10",
   "bundleIdentity": "com.logseq.logseq",
   "forwardUpdateChannel": "latest",
   "provider": {

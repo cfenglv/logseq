@@ -1,0 +1,131 @@
+.activityList {
+  /* Follow the popup's inner curve after its list inset and 1px border. */
+  --radius-row: var(--floating-inner-radius);
+  max-height: 22.5rem;
+  overflow-y: auto;
+}
+.activitySectionLabel {
+  display: flex;
+  min-height: calc(var(--space-6) + var(--space-1));
+  align-items: center;
+  margin: 0;
+  padding: var(--space-half) var(--space-2);
+  color: var(--text-metadata);
+  font-size: var(--text-body-sm);
+  line-height: var(--text-body-sm--line-height);
+  letter-spacing: var(--text-body-sm--letter-spacing);
+  font-weight: var(--type-weight-normal);
+}
+.activityItem {
+  position: relative;
+  width: 100%;
+  padding-block: var(--space-half);
+}
+.activityItem > [data-buzz-ui][data-variant="row"] {
+  padding-inline-start: var(--space-2);
+}
+.activityItemAction {
+  position: absolute;
+  z-index: 1;
+  top: calc(var(--space-1) + var(--space-half));
+  right: var(--space-1);
+  display: inline-flex;
+  padding: var(--space-half);
+  border-radius: calc(var(--radius-row) - var(--space-1));
+  /* Covers the timestamp with the hovered row's own fill, so the action never
+     reads as a separate gray chip on a colored row. */
+  background: var(--affordance-floating-hover);
+  opacity: 0;
+  pointer-events: none;
+}
+.activityItem > .activityItemAction [data-icon-variant] {
+  border-radius: calc(var(--radius-row) - var(--space-1) - var(--space-half));
+}
+.activityItemAction:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+.activityItemWithAction .activityTimestamp {
+  transition: opacity var(--duration-state) var(--easing-state);
+}
+.activityItemWithAction:has(.activityItemAction:focus-within)
+  .activityTimestamp {
+  opacity: 0;
+}
+.activityItem:has(.activityItemAction:focus-within)
+  > [data-buzz-ui][data-variant="row"]:not([data-selected]) {
+  background: var(--affordance-floating-hover);
+}
+@media (hover: hover) and (pointer: fine) {
+  .activityItem:hover .activityItemAction {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .activityItem:hover
+    > [data-buzz-ui][data-variant="row"]:not([data-selected]) {
+    background: var(--affordance-floating-hover);
+  }
+  .activityItemAction [data-icon-variant]:hover:not([data-disabled]) {
+    background: var(--affordance-floating-selected);
+  }
+  .activityItemWithAction:hover .activityTimestamp {
+    opacity: 0;
+  }
+}
+@media (hover: none) {
+  .activityItemAction {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .activityItemWithAction .activityTimestamp {
+    opacity: 0;
+  }
+}
+.activityAvatar {
+  width: 1.875rem;
+  height: 1.875rem;
+}
+.activityItemBody {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-half);
+}
+.activityItemHeading {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-body-sm);
+  line-height: var(--text-body-sm--line-height);
+  letter-spacing: var(--text-body-sm--letter-spacing);
+}
+.activityItemHeading strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activityItemHeading > span.activityTimestamp,
+.activityItemMeta {
+  color: var(--text-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+.activityStatic {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2);
+}
+.activityStatic > .activityItemBody {
+  flex: 1;
+}
+.activityItemMeta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.activityItemWithAction .activityItemMeta {
+  padding-inline-end: var(--size-control-sm);
+}

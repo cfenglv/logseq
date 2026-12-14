@@ -5,6 +5,7 @@
             [logseq.db-sync.common :as common]
             [logseq.db-sync.index :as index]
             [logseq.db-sync.worker.auth :as auth]
+            [logseq.db-sync.worker.handler.chat :as chat]
             [logseq.db-sync.worker.handler.managed-key :as managed-key]
             [logseq.db-sync.worker.handler.user-profile :as user-profile]
             [logseq.db-sync.worker.http :as http]
@@ -49,10 +50,16 @@
       (<delete-graph-do! env url graph-id))))
 
 (defn- <delete-graph! [db ^js env ^js url graph-id]
-  (p/do!
-   (index/<graph-delete-metadata! db graph-id)
-   (<delete-graph-storage! env url graph-id)
-   (index/<graph-delete-index-entry! db graph-id)))
+  ;; Removing the membership rows would orphan access on the external Relay.
+  (p/let [linked? (or (chat/configured? env graph-id)
+                      (index/<chat-revocation-pending? db graph-id))]
+    (if linked?
+      (http/error-response "chat-access-pending" 409)
+      (p/do!
+       (index/<graph-delete-metadata! db graph-id)
+       (<delete-graph-storage! env url graph-id)
+       (index/<graph-delete-index-entry! db graph-id)
+       (http/json-response :graphs/delete {:graph-id graph-id :deleted true})))))
 
 (defn- transit->base64
   "base64 of a transit-encoded raw Uint8Array, e.g. the wrapped AES key."
@@ -103,6 +110,13 @@
         member-id (:member-id path-params)
         user-id (some-> claims (aget "sub"))]
     (case (:handler route)
+      (:chat/identity :chat/directory)
+      (if (or (not (string? user-id)) (aget claims "pat_id"))
+        (http/forbidden)
+        (if (= :chat/identity (:handler route))
+          (chat/<bind! db env user-id request)
+          (chat/<directory db env user-id graph-id)))
+
       (:user-profile/get :user-profile/save :graph-members/avatar)
       (user-profile/handle {:db db :claims claims :request request :route route})
 
@@ -189,7 +203,8 @@
         (p/let [can-access? (index/<user-has-access-to-graph? db graph-id user-id)]
           (if (not can-access?)
             (http/forbidden)
-            (p/let [members (index/<graph-members-list db graph-id)]
+            (p/let [members (index/<graph-members-list db graph-id)
+                    _ (chat/<flush-revocations! db env graph-id)]
               (http/json-response :graph-members/list {:members members})))))
 
       :graph-members/create
@@ -267,16 +282,11 @@
                 target-role (index/<graph-member-role db graph-id member-id)
                 self-leave? (and (= user-id member-id)
                                  (= "member" target-role))]
-          (cond
-            (and manager? (not= "manager" target-role))
-            (p/let [_ (index/<graph-member-delete! db graph-id member-id)]
-              (http/json-response :graph-members/delete {:ok true}))
-
-            self-leave?
-            (p/let [_ (index/<graph-member-delete! db graph-id member-id)]
-              (http/json-response :graph-members/delete {:ok true}))
-
-            :else
+          (if (or self-leave? (and manager? (not= "manager" target-role)))
+            (p/let [_ (index/<graph-member-delete! db graph-id member-id (chat/configured? env graph-id))
+                    pending? (chat/<flush-revocations! db env graph-id member-id)]
+              (http/json-response :graph-members/delete (cond-> {:ok true}
+                                                         pending? (assoc :chat-revocation-pending? true))))
             (http/forbidden))))
 
       :graphs/delete
@@ -288,16 +298,14 @@
         (http/unauthorized)
 
         :else
-        (p/let [owns? (index/<user-has-access-to-graph? db graph-id user-id)]
-          (if (not owns?)
-            (http/forbidden)
-            (p/let [_ (<delete-graph! db env url graph-id)]
-              (http/json-response :graphs/delete {:graph-id graph-id :deleted true})))))
+        (p/let [manager? (index/<user-is-manager? db graph-id user-id)]
+          (if manager?
+            (<delete-graph! db env url graph-id)
+            (http/forbidden))))
 
       :admin-graphs/delete
       (if (seq graph-id)
-        (p/let [_ (<delete-graph! db env url graph-id)]
-          (http/json-response :graphs/delete {:graph-id graph-id :deleted true}))
+        (<delete-graph! db env url graph-id)
         (http/bad-request "missing graph id"))
 
       :e2ee/user-keys-get

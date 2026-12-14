@@ -44,7 +44,7 @@
   [operations options*]
   (p/let [ops (js->clj operations :keywordize-keys true)
           {:keys [dry-run] :as options} (js->clj options* :keywordize-keys true)
-          edn-data (state/<invoke-db-worker :thread-api/api-build-upsert-nodes-edn (state/get-current-repo) ops)
+          edn-data (state/<invoke-db-worker :thread-api/api-build-upsert-nodes-edn (state/get-current-repo) ops dry-run)
           {:keys [error]} (when-not dry-run
                             (ui-outliner-tx/transact!
                              {:outliner-op :batch-import-edn}
