@@ -261,7 +261,7 @@
        (when-not (seq missing-sources)
          [:p.text-sm.opacity-60 (t (if inbox? :workspace.dashboard/no-inbox :workspace.dashboard/no-recent))]))]))
 
-(defn- brief-content [instance-id {:keys [brief agent lastChecked unavailable modelError assistantRequired pendingCount partial checkStatus coverageGaps]} open-editor!]
+(defn- brief-content [instance-id {:keys [brief agent lastChecked unavailable modelError assistantRequired pendingCount checkStatus coverageGaps] partial? :partial} open-editor!]
   [:div.ls-dashboard-brief
    (unavailable-sources unavailable)
    (when assistantRequired
@@ -295,7 +295,7 @@
      [:p.text-sm.opacity-70 (t (if brief :workspace.dashboard/no-highlights :workspace.dashboard/no-briefing))])
    (when (pos? (or pendingCount 0))
      [:p.text-xs.opacity-70 (t :workspace.dashboard/pending) " · " pendingCount])
-   (when partial [:p.text-xs.opacity-70 (t :workspace.dashboard/partial)])
+   (when partial? [:p.text-xs.opacity-70 (t :workspace.dashboard/partial)])
    (for [[source {:keys [from to]}] coverageGaps]
      [:p.text-xs.opacity-70 {:key (name source)}
       (t :workspace.dashboard/unchecked-range) " · "
@@ -306,6 +306,32 @@
    (when (and (pos? (or lastChecked 0)) (not= lastChecked (:generatedAt brief)))
      [:div.text-xs.opacity-60 (t :workspace.dashboard/checked) " " (local-date lastChecked)
       (when (= checkStatus "unchanged") (str " · " (t :workspace.dashboard/unchanged)))])])
+
+(defn- use-channel-updates! [repo data set-data!]
+  (let [channel-cards (filter #(and (:enabled %) (:channel %) (not= "briefing" (:type %))) (:modules data))
+        watch-chat? (boolean (seq channel-cards))
+        watched (watched-channels channel-cards (:channels data))
+        followed? (boolean (some #(and (:enabled %) (:channel %) (:followedOnly %)) (:modules data)))]
+    (hooks/use-effect!
+     (fn []
+       (when watch-chat?
+         (let [active? (volatile! true)
+               latest (volatile! 0)
+               stop! (workspace/watch-channel-messages!
+                      repo watched
+                      (fn []
+                        (let [request (vswap! latest inc)]
+                          (-> (workspace/request! "dashboard" {})
+                              (p/then (fn [snapshot]
+                                        (when (and @active? (= request @latest) (not (:issue snapshot)))
+                                          (set-data! #(merge % (select-keys snapshot [:cards :channels :inbox :recent :inboxUnavailable :recentUnavailable]))))))
+                              (p/catch (fn [_] nil)))))
+                      followed?)
+               stop! (p/catch stop! (fn [_] nil))]
+           (fn []
+             (vreset! active? false)
+             (p/then stop! (fn [stop] (when stop (stop))))))))
+     [repo watch-chat? (string/join "," watched) followed?])))
 
 (hsx/defc page
   [_route-match]
@@ -319,10 +345,6 @@
         [error set-error!] (hooks/use-state nil)
         cards-ref (hooks/use-ref nil)
         card-order (string/join "," (keep #(when (:enabled %) (:instanceId %)) (:modules data)))
-        channel-cards (filter #(and (:enabled %) (:channel %) (not= "briefing" (:type %))) (:modules data))
-        watch-chat? (boolean (seq channel-cards))
-        watched (watched-channels channel-cards (:channels data))
-        followed? (boolean (some #(and (:enabled %) (:channel %) (:followedOnly %)) (:modules data)))
         refresh! (fn [id]
                    (set-refreshing! #(conj % id))
                    (-> (workspace/request! "dashboard-refresh" {:instanceId id})
@@ -352,26 +374,7 @@
          (.on js/window.apis "buzz-dashboard-updated" load!)
          #(.off js/window.apis "buzz-dashboard-updated")))
      [repo])
-    (hooks/use-effect!
-     (fn []
-       (when watch-chat?
-         (let [active? (volatile! true)
-               latest (volatile! 0)
-               stop! (workspace/watch-channel-messages!
-                      repo watched
-                      (fn []
-                        (let [request (vswap! latest inc)]
-                          (-> (workspace/request! "dashboard" {})
-                              (p/then (fn [snapshot]
-                                        (when (and @active? (= request @latest) (not (:issue snapshot)))
-                                          (set-data! #(merge % (select-keys snapshot [:cards :channels :inbox :recent :inboxUnavailable :recentUnavailable]))))))
-                              (p/catch (fn [_] nil)))))
-                      followed?)
-               stop! (p/catch stop! (fn [_] nil))]
-           (fn []
-             (vreset! active? false)
-             (p/then stop! (fn [stop] (when stop (stop))))))))
-     [repo watch-chat? (string/join "," watched) followed?])
+    (use-channel-updates! repo data set-data!)
     (hooks/use-layout-effect!
      (fn [] (when-let [container (hooks/deref cards-ref)] (observe-card-heights! container)))
      [card-order (some? modules)])

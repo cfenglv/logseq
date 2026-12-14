@@ -1,5 +1,5 @@
 (ns electron.workspace
-  (:require ["path" :as path]
+  (:require ["path" :as node-path]
             [electron.configs :as configs]
             [electron.db-worker :as worker]
             [electron.utils :as utils]
@@ -7,7 +7,7 @@
             [logseq.cli.transport :as transport]))
 
 (defn install! [^js app]
-  (let [install (js/require (.join path (.getAppPath app) "workspace" "index.cjs"))]
+  (let [install (js/require (.join node-path (.getAppPath app) "workspace" "index.cjs"))]
     (install
      (js-obj
       "core" (js-obj "keyword" keyword "get" get "get_in" get-in "hash_map" hash-map

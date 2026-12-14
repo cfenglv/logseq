@@ -779,6 +779,27 @@
                    e)))
     (p/resolved nil)))
 
+(hsx/defc graph-key-options
+  [managed-keys-supported? key-mode set-key-mode]
+  (let [graph-e2ee? (not= key-mode "none")]
+    (if managed-keys-supported?
+      [:select.ml-3
+       {:aria-label (t :graph/encrypt-data-label)
+        :value key-mode
+        :on-change #(set-key-mode (.. % -target -value))}
+       [:option {:value "managed"} (t :graph/managed-key-label)]
+       [:option {:value "e2ee"} (t :graph/password-encryption-label)]
+       [:option {:value "none"} (t :graph/no-encryption-label)]]
+      [:div.flex.flex-row.items-center.gap-1.ml-3
+       (shui/checkbox
+        {:id "rtc-graph-e2ee"
+         :checked graph-e2ee?
+         :disabled (nil? managed-keys-supported?)
+         :on-checked-change (fn [] (set-key-mode (if graph-e2ee? "none" "e2ee")))})
+       [:label.opacity-70.text-sm
+        {:for "rtc-graph-e2ee"}
+        (t :graph/encrypt-data-label)]])))
+
 (hsx/defc new-db-graph-inner
   [rtc-group?]
   (let [[creating-db? set-creating-db?] (hooks/use-state false)
@@ -867,23 +888,7 @@
           {:for "rtc-sync"}
           (t :graph/use-sync-label)]
          (when cloud?
-           (if managed-keys-supported?
-             [:select.ml-3
-              {:aria-label (t :graph/encrypt-data-label)
-               :value key-mode
-               :on-change #(set-key-mode (.. % -target -value))}
-              [:option {:value "managed"} (t :graph/managed-key-label)]
-              [:option {:value "e2ee"} (t :graph/password-encryption-label)]
-              [:option {:value "none"} (t :graph/no-encryption-label)]]
-             [:div.flex.flex-row.items-center.gap-1.ml-3
-              (shui/checkbox
-               {:id "rtc-graph-e2ee"
-                :checked graph-e2ee?
-                :disabled (nil? managed-keys-supported?)
-                :on-checked-change (fn [] (set-key-mode (if graph-e2ee? "none" "e2ee")))})
-              [:label.opacity-70.text-sm
-               {:for "rtc-graph-e2ee"}
-               (t :graph/encrypt-data-label)]]))]])
+           (graph-key-options managed-keys-supported? key-mode set-key-mode))]])
      (shui/button
       {:disabled cloud-pending?
        :on-click #(submit! % true)

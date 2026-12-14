@@ -2,7 +2,7 @@
   (:require [clojure.string :as string]
             [frontend.components.buzz-workspace :as workspace]
             [frontend.components.query.builder :as builder]
-            [frontend.components.query.result :as result]
+            [frontend.components.query.result :as query-result]
             [frontend.context.i18n :refer [t]]
             [frontend.db.async :as db-async]
             [frontend.db.hooks :as db-hooks]
@@ -11,10 +11,10 @@
             [frontend.ui :as ui]
             [logseq.shui.ui :as shui]
             [io.factorhouse.hsx.core :as hsx]
-            [logseq.db.frontend.entity-util :as entity]))
+            [logseq.db.frontend.entity-util :as entity-util]))
 
 (defn- visible? [block]
-  (and block (not (entity/hidden? block)) (not (entity/hidden? (:block/page block)))))
+  (and block (not (entity-util/hidden? block)) (not (entity-util/hidden? (:block/page block)))))
 
 (defn list-queries! [repo]
   (db-async/<q repo {}
@@ -38,10 +38,10 @@
 (hsx/defc preview [repo owner query-text]
   (let [[dsl? q] (builder/block-query-input query-text)
         repo-config (state/config-for-repo (rfx/use-sub [:config]) repo)
-        [config q] (result/prepare-inputs {:dsl-query? dsl? :block owner
+        [config q] (query-result/prepare-inputs {:dsl-query? dsl? :block owner
                                            :cards? (boolean (some #(= :logseq.class/Cards (:db/ident %)) (:block/tags owner)))
                                            :current-page-title (get-in owner [:block/page :block/title])} q repo-config)
-        rows (result/use-query-result config q)
+        rows (query-result/use-query-result config q)
         ids (->> rows (keep (fn [row] (cond (uuid? row) row (map? row) (:block/uuid row)))) distinct (take 7) vec)
         blocks (filter visible? (db-hooks/use-blocks ids))]
     [:<>

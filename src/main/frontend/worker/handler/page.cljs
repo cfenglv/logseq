@@ -7,7 +7,7 @@
             [frontend.worker.plain-value :as worker-plain]
             [frontend.worker.state :as worker-state]
             [logseq.common.util :as common-util]
-            [logseq.common.util.date-time :as date-time]
+            [logseq.common.util.date-time :as date-time-util]
             [logseq.common.util.page-ref :as page-ref]
             [logseq.db :as ldb]
             [logseq.db.frontend.content :as db-content]
@@ -46,10 +46,10 @@
     (if (or (ldb/get-page @conn title) (d/entity @conn [:block/uuid page-uuid]))
       {:exists? true}
       (let [db @conn
-            day (when journal-reference? (date-time/ms->journal-day (js/Date.)))
+            day (when journal-reference? (date-time-util/ms->journal-day (js/Date.)))
             journal (when day (ldb/get-journal-page-by-day db day))
             date-format (:logseq.property.journal/title-format (d/entity db :logseq.class/Journal))
-            journal-title (when day (date-time/int->journal-title day (or date-format date-time/default-journal-title-formatter)))
+            journal-title (when day (date-time-util/int->journal-title day (or date-format date-time-util/default-journal-title-formatter)))
             journal-id (or (:block/uuid journal)
                            (when day (:page-uuid (outliner-page/create db journal-title {:journal? true}))))
             reference? (and journal-id (not= journal-id page-uuid))

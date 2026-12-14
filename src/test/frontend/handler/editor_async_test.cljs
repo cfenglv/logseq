@@ -17,7 +17,6 @@
             [frontend.handler.db-based.property :as db-property-handler]
             [frontend.handler.editor :as editor]
             [frontend.handler.editor.assets :as editor-assets]
-            [frontend.handler.notification :as notification]
             [frontend.handler.editor.quick-add :as editor-quick-add]
             [frontend.handler.export.html :as export-html]
             [frontend.handler.literature :as literature-handler]
